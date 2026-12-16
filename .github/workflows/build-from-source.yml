@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, macos-15-intel]
+        runner: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -44,6 +44,7 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+          echo "::notice title=Toolchain::$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(uname -m)"
           swift --version
 
       - name: Build SwiftUpdater (universal)
@@ -76,7 +77,6 @@ jobs:
             build 2>&1 | tee -a build/xcodebuild.log | tail -n 400
 
       - name: Run unit tests
-        if: matrix.runner == 'macos-26'
         run: |
           set -o pipefail
           xcodebuild test \
