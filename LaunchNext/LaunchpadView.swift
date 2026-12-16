@@ -343,7 +343,9 @@ struct LaunchpadView: View {
          }
     }
 
-    private var launchpadEventBoundView: some View {
+    // Split into three properties: one long modifier chain exceeds what the
+    // Xcode 26 type checker can solve.
+    private var launchpadInputBoundView: some View {
         launchpadBaseView
         .sheet(isPresented: $appStore.isSetting) {
             SettingsView(appStore: appStore)
@@ -403,6 +405,10 @@ struct LaunchpadView: View {
              // the display/context instead of discarding a settled frame.
              refreshBackgroundImage(reason: .contextChecked)
          }
+    }
+
+    private var launchpadWallpaperBoundView: some View {
+        launchpadInputBoundView
          .onChange(of: appStore.backgroundImageEnabled) { _, _ in
              refreshBackgroundImage(reason: .settingsChanged)
          }
@@ -484,6 +490,10 @@ struct LaunchpadView: View {
                   startFPSMonitoring()
               }
            }
+    }
+
+    private var launchpadEventBoundView: some View {
+        launchpadWallpaperBoundView
          .onDisappear {
              cancelLegacyItemDrag()
              [keyMonitor, handoffEventMonitor].forEach { monitor in

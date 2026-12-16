@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-27]
+        runner: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -40,6 +40,12 @@ jobs:
             XCODE="$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -n 1)"
           fi
           sudo xcode-select -s "${XCODE}"
+          # Older SDKs lack a macOS 27 symbol the sources reference.
+          if [[ "$(basename "${XCODE}")" == Xcode_26* ]]; then
+            echo 'SDK_CONDITIONS=$(inherited) LN_PRE_MACOS27_SDK' >> "${GITHUB_ENV}"
+          else
+            echo 'SDK_CONDITIONS=$(inherited)' >> "${GITHUB_ENV}"
+          fi
 
       - name: Show toolchain
         run: |
@@ -75,6 +81,7 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             PROVISIONING_PROFILE_SPECIFIER= \
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=${SDK_CONDITIONS}" \
             build 2>&1 | tee -a build/xcodebuild.log | tail -n 400
 
       - name: Run unit tests
@@ -89,6 +96,7 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             PROVISIONING_PROFILE_SPECIFIER= \
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=${SDK_CONDITIONS}" \
             2>&1 | tee build/xcodebuild-test.log | tail -n 200
 
       - name: Verify and package
