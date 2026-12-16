@@ -18,10 +18,27 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 45
+    # macOS arm64 runners are often out of capacity; the Intel runner is a
+    # second chance at getting a build. Either one produces a universal app.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "${XCODE}" ]]; then
+            echo "No Xcode 26 on this runner:" >&2
+            ls -d /Applications/Xcode*.app >&2
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE}"
 
       - name: Show toolchain
         run: |
@@ -31,12 +48,14 @@ jobs:
 
       - name: Build SwiftUpdater (universal)
         run: |
+          set -o pipefail
+          mkdir -p build
           swift build \
             --package-path UpdaterScripts/SwiftUpdater \
             --configuration release \
             --arch arm64 \
             --arch x86_64 \
-            --product SwiftUpdater
+            --product SwiftUpdater 2>&1 | tee build/xcodebuild.log
 
       - name: Build LaunchNext (universal, ad-hoc signed)
         run: |
@@ -54,7 +73,22 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             PROVISIONING_PROFILE_SPECIFIER= \
-            build 2>&1 | tee build/xcodebuild.log | tail -n 400
+            build 2>&1 | tee -a build/xcodebuild.log | tail -n 400
+
+      - name: Run unit tests
+        if: matrix.runner == 'macos-26'
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project LaunchNext.xcodeproj \
+            -scheme LaunchNext \
+            -destination "platform=macOS" \
+            -derivedDataPath build/DerivedDataTests \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee build/xcodebuild-test.log | tail -n 200
 
       - name: Verify and package
         run: |
@@ -75,16 +109,33 @@ jobs:
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
-          name: LaunchNext-${{ github.sha }}
+          name: LaunchNext-${{ matrix.runner }}-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Surface compiler errors as annotations
+        if: failure()
+        run: |
+          for log in build/xcodebuild.log build/xcodebuild-test.log; do
+            [[ -f "${log}" ]] || continue
+            grep -E "error:|\*\* .* FAILED|: failed|XCTAssert" "${log}" \
+              | sed -E "s#${GITHUB_WORKSPACE}/##g" | awk '!seen[$0]++' | head -n 60 \
+              | split -l 6 - "${RUNNER_TEMP}/err-$(basename "${log}")-"
+          done
+          for chunk in "${RUNNER_TEMP}"/err-*; do
+            [[ -f "${chunk}" ]] || continue
+            msg="$(cut -c1-600 "${chunk}" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')"
+            echo "::error title=$(basename "${chunk}")::${msg}"
+          done
 
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-log-${{ github.sha }}
-          path: build/xcodebuild.log
+          name: xcodebuild-log-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            build/xcodebuild.log
+            build/xcodebuild-test.log
           if-no-files-found: ignore
           retention-days: 7

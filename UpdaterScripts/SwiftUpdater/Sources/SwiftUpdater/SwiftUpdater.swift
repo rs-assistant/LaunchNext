@@ -290,14 +290,21 @@ struct SwiftUpdater {
                     session?.pauseForExternal()
                     let password = promptForPassword(language: language)
                     var attemptSucceeded = false
+                    var nonPasswordFailure: Error?
                     do {
                         try Installer.copyBundleWithPassword(from: appBundle, to: installURL, password: password)
                         attemptSucceeded = true
                         installed = true
+                    } catch UpdaterError.installScriptFailed(let message) {
+                        // Password was accepted; retrying with another password will not help.
+                        nonPasswordFailure = UpdaterError.installScriptFailed(message)
                     } catch {
                         // will handle after resuming UI
                     }
                     session?.resumeAfterExternal()
+                    if let nonPasswordFailure {
+                        throw nonPasswordFailure
+                    }
                     if !attemptSucceeded {
                         log(localized("sudo_password_retry", language: language))
                     }

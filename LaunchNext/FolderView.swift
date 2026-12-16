@@ -144,6 +144,12 @@ struct FolderView: View {
                 NSEvent.removeMonitor(monitor)
                 keyMonitor = nil
             }
+            // Closing while renaming (Esc, window hide) skips finishEditing();
+            // don't leave the app-wide flag stuck, which blocks background clicks.
+            if isEditingName {
+                isEditingName = false
+                appStore.isFolderNameEditing = false
+            }
         }
     }
 
@@ -782,6 +788,13 @@ extension FolderView {
         guard ControllerInputManager.shared.isActive else { return }
         guard !isEditingName else { return }
 
+        // The CA folder grid owns the visible selection; FolderView's own
+        // selectedIndex is hidden there and must not move or launch anything.
+        if appStore.useCAGridRenderer {
+            forwardControllerCommandToCAFolderGrid(command)
+            return
+        }
+
         switch command {
         case .move(let direction), .moveRepeat(let direction):
             if !isKeyboardNavigationActive {
@@ -826,6 +839,41 @@ extension FolderView {
         case .menu:
             break
         }
+    }
+
+    /// Drives the CA folder grid with the same key codes its keyDown handles.
+    private func forwardControllerCommandToCAFolderGrid(_ command: ControllerCommand) {
+        let keyCode: UInt16
+        switch command {
+        case .move(let direction), .moveRepeat(let direction):
+            switch direction {
+            case .left: keyCode = 123
+            case .right: keyCode = 124
+            case .up: keyCode = 126
+            case .down: keyCode = 125
+            }
+        case .select:
+            keyCode = 36
+        case .cancel:
+            onClose()
+            return
+        case .stop(_), .menu:
+            return
+        }
+        guard let grid = presentationState?.grid,
+              let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: grid.window?.windowNumber ?? 0,
+                context: nil,
+                characters: "",
+                charactersIgnoringModifiers: "",
+                isARepeat: false,
+                keyCode: keyCode
+              ) else { return }
+        grid.keyDown(with: event)
     }
 
     private func setSelectionToStart() {

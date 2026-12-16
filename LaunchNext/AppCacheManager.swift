@@ -163,6 +163,8 @@ final class AppCacheManager: ObservableObject {
         }
         let startIndex = max(0, (currentPage - 1) * itemsPerPage)
         let endIndex = min(items.count, (currentPage + 2) * itemsPerPage)
+        // A stale/out-of-range page (or empty layout) would make an invalid range.
+        guard startIndex < endIndex else { return }
         
         let relevantItems = Array(items[startIndex..<endIndex])
         let appPaths = relevantItems.compactMap { item -> String? in

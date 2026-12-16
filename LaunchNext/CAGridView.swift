@@ -214,6 +214,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     /// Set once the current burst of wheel steps has bounced at an edge.
     var wheelBurstBounced = false
     let wheelFlipCooldown: TimeInterval = 0.15
+    /// Idle time after which partial wheel steps toward a flip are discarded.
+    /// Longer than a burst gap, so deliberate notch-by-notch paging still works.
+    let wheelAccumulationTimeout: TimeInterval = 1.0
     // Legacy reference:
     // var wheelSnapTimer: Timer?
     // let wheelSnapDelay: TimeInterval = 0.15  // 停止滚动后多久触发 snap
@@ -402,6 +405,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         guard let closingWindow = notification.object as? NSWindow, window === closingWindow else { return }
         isWindowDismissing = true
         interruptWheelScroll(at: currentPage, animated: false)
+        cancelPointerInteractionsForWindowHide()
     }
 
     @objc func launchpadWindowDidHide(_ notification: Notification) {
@@ -415,10 +419,32 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         // removeScrollEventMonitor()
         wasWindowVisible = false
         interruptWheelScroll(at: currentPage, animated: false)
+        cancelPointerInteractionsForWindowHide()
+        // A swipe whose end phase never arrived would leave the grid parked
+        // between pages, and snapToCurrentPageIfNeeded skips while isDragging.
+        resetScrollInteractionState()
+        snapToCurrentPageIfNeeded()
         finishFolderDissolve()
         finishDragLanding()
         removeFolderCreationHighlight()
         resetFolderGlass()
+    }
+
+    /// A hidden window receives no mouse-up, so end every pointer interaction
+    /// here; otherwise the next click after re-showing commits a stale drop.
+    func cancelPointerInteractionsForWindowHide() {
+        longPressTimer?.invalidate()
+        longPressTimer = nil
+        cancelEdgeDragTimer()
+        if pressedIndex != nil {
+            setPressedIndex(nil, animated: false)
+        }
+        // A Dock drag-out already ended the item drag before its system session
+        // started, and that session resets its own state when it ends.
+        if isDraggingItem, !externalAppDragSessionActive {
+            cancelDragging()
+        }
+        isPageDragging = false
     }
 
     @objc func appDidBecomeActive(_ notification: Notification) {

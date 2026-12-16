@@ -102,10 +102,34 @@ extension CAGridView {
 
         // Navigate to current page (will be handled by layout() if bounds not ready)
         navigateToPage(currentPage, animated: false)
+        reapplyActiveDragAfterRebuild()
         restoreMergePreviewAfterRebuild(previousCreationHighlight: previousCreationHighlight)
         animateFolderMergeNeighbors()
         startFolderDissolveIfReady()
         logIfMismatch("rebuildLayers")
+    }
+
+    /// Rebuilt layers start in their home cells and fully opaque. During a drag
+    /// (e.g. empty pages appended at the right edge), hide the source again and
+    /// redraw the displayed insertion gap from the new layers.
+    func reapplyActiveDragAfterRebuild() {
+        guard isDraggingItem, let draggingItem else { return }
+        // Captured from the replaced layers; recaptured from the new ones below.
+        originalIconPositions.removeAll()
+        currentHoverIndex = nil
+        guard let sourceIndex = items.firstIndex(where: { $0.id == draggingItem.id }) else {
+            cancelDragging()
+            return
+        }
+        draggingIndex = sourceIndex
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setOpacity(0, forGlobalIndex: sourceIndex)
+        for companionIndex in batchHiddenCompanionIndices {
+            setOpacity(0, forGlobalIndex: companionIndex)
+        }
+        CATransaction.commit()
+        applyIconPositionUpdate()
     }
 
     // Track if layout needs refresh after bounds become valid

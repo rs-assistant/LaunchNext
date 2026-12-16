@@ -94,9 +94,15 @@ class NativeLaunchpadImporter {
 
     private let applications: NativeLaunchpadAppIndex
 
-    init(modelContext: ModelContext, applications: NativeLaunchpadAppIndex) {
+    /// LaunchNext's grid capacity. When known, every native page except the
+    /// last is padded to a whole number of LaunchNext pages, so the next native
+    /// page starts on a fresh page instead of flowing up into the free slots.
+    private let itemsPerPage: Int?
+
+    init(modelContext: ModelContext, applications: NativeLaunchpadAppIndex, itemsPerPage: Int? = nil) {
         self.modelContext = modelContext
         self.applications = applications
+        self.itemsPerPage = itemsPerPage
     }
 
     static func nativeLaunchpadDatabasePath() throws -> String {
@@ -208,10 +214,10 @@ class NativeLaunchpadImporter {
         // 使用系统 unzip 解压
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        task.arguments = ["-o", url.path, "-d", tmpDir.path]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
+        task.arguments = ["-q", "-o", url.path, "-d", tmpDir.path]
+        // Output is never read; a Pipe would fill up and deadlock waitUntilExit().
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
         try task.run()
         task.waitUntilExit()
         guard task.terminationStatus == 0 else {
@@ -450,8 +456,14 @@ class NativeLaunchpadImporter {
             }
 
             // 2.3) 补齐空位
-            if let maxPos = direct.last?.ordering, maxPos >= 0 {
-                for pos in 0...maxPos where !occupied.contains(pos) {
+            let maxPos = direct.map(\.ordering).max() ?? -1
+            var slotCount = maxPos + 1
+            if let itemsPerPage, itemsPerPage > 0, slotCount > 0, pageIndex < topContainers.count - 1 {
+                let remainder = slotCount % itemsPerPage
+                if remainder != 0 { slotCount += itemsPerPage - remainder }
+            }
+            if slotCount > 0 {
+                for pos in 0..<slotCount where !occupied.contains(pos) {
                     entries.append(emptyEntry(pageIndex: pageIndex, position: pos))
                 }
             }

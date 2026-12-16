@@ -48,6 +48,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     private var isAnimatingWindow = false
     private var pendingShow = false
     private var pendingHide = false
+    // True from the start of a hide until its finalize has ordered the window
+    // out, so repeated hide requests (e.g. resign key/main after launching an
+    // app) coalesce instead of queueing a second fade on a hidden window.
+    private var isHideInProgress = false
     private var engineMigrationReminder: EngineMigrationReminder?
     private let wallpaperPermissionGuide = WallpaperPermissionGuide()
     private var pendingWallpaperGuideSource: WallpaperGuideSource?
@@ -130,9 +134,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         if needsEndpoint && !appStore.developmentEnableCLICode {
             fputs("Command line interface is disabled.\n", stderr)
             fputs("Make sure \"Command line interface\" is ON in General settings.\n", stderr)
-            isTerminating = true
-            NSApp.terminate(nil)
-            return true
+            exitHeadlessProcess(1)
         }
 
         let context: LaunchNextCLIContext
@@ -140,9 +142,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         if needsEndpoint {
             guard let socketPath = LaunchNextCLIIPCConfig.socketPath() else {
                 fputs("Failed to resolve LaunchNext CLI socket path.\n", stderr)
-                isTerminating = true
-                NSApp.terminate(nil)
-                return true
+                exitHeadlessProcess(1)
             }
             socketPathForEndpoint = socketPath
             context = LaunchNextCLIContext(executeRemoteCommand: { request in
@@ -159,21 +159,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
             cliEndpointSocketPath = socketPathForEndpoint
             startCLIEndpointMonitorIfNeeded()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                _ = LaunchNextCLI.run(parsed: parsed, context: context)
+                let status = LaunchNextCLI.run(parsed: parsed, context: context)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    self.stopCLIEndpointMonitor()
-                    self.isTerminating = true
-                    NSApp.terminate(nil)
+                    self.exitHeadlessProcess(status)
                 }
             }
             return true
         }
 
-        _ = LaunchNextCLI.run(parsed: parsed, context: context)
+        let status = LaunchNextCLI.run(parsed: parsed, context: context)
+        exitHeadlessProcess(status)
+    }
+
+    /// Ends a headless CLI/TUI helper process with the command's exit status.
+    /// `NSApp.terminate` always exits with status 0, so exit directly instead.
+    /// The headless path never sets up the window, IPC server or controller
+    /// input, so the only cleanup needed is the endpoint monitor and the
+    /// terminal mode (the TUI thread may still be blocked in raw-mode read()).
+    private func exitHeadlessProcess(_ status: Int32) -> Never {
         isTerminating = true
-        NSApp.terminate(nil)
-        return true
+        stopCLIEndpointMonitor()
+        LaunchNextCLI.restoreTerminalIfNeeded()
+        fflush(stdout)
+        fflush(stderr)
+        Darwin.exit(status)
     }
 
     private func startCLIEndpointMonitorIfNeeded() {
@@ -206,8 +216,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
                     guard let self else { return }
                     guard self.isHeadlessTUIRuntime, !self.isTerminating else { return }
                     fputs("LaunchNext GUI disconnected. Exiting TUI process.\n", stderr)
-                    self.isTerminating = true
-                    NSApp.terminate(nil)
+                    self.exitHeadlessProcess(1)
                 }
             }
         }
@@ -746,6 +755,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         if let destinationIndex, destinationIndex < 0 {
             return .failure("destinationIndex must be non-negative.")
         }
+        if let destinationIndex, destinationIndex >= appStore.items.count {
+            return .failure("destinationIndex \(destinationIndex) is out of range (0..<\(appStore.items.count)).")
+        }
 
         let folderName: String? = {
             guard let raw = arguments["folderName"] else { return nil }
@@ -890,6 +902,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         guard let source = topLevelAppReference(path: sourcePath) else {
             return .failure("Source normal-app is not found at top level.")
         }
+        // GridReorderPlan rejects targets past the end and the move would
+        // silently do nothing, so report out-of-range targets as failures.
+        guard destinationIndex <= appStore.items.count else {
+            return .failure("destinationIndex \(destinationIndex) is out of range (0...\(appStore.items.count)).")
+        }
 
         if dryRun {
             return .success(buildCLIMoveJSON(
@@ -940,6 +957,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         guard let folderAppRef = folderAppReference(folder: folderRef.folder, path: sourcePath) else {
             return .failure("Source folder-app is not found.")
         }
+        // Validate before removing the app from its folder; an out-of-range
+        // target would otherwise leave the app pulled out but not moved.
+        guard destinationIndex <= appStore.items.count else {
+            return .failure("destinationIndex \(destinationIndex) is out of range (0...\(appStore.items.count)).")
+        }
 
         if dryRun {
             return .success(buildCLIMoveJSON(
@@ -962,7 +984,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         guard let topRef = topLevelAppReference(path: sourcePath) else {
             return .failure("Move failed: app did not appear at top level after folder removal.")
         }
-        appStore.moveItemAcrossPagesWithCascade(item: .app(topRef.app), to: destinationIndex)
+        // Removal can compact the layout; keep the already validated target in range.
+        appStore.moveItemAcrossPagesWithCascade(item: .app(topRef.app), to: min(destinationIndex, appStore.items.count))
 
         return .success(buildCLIMoveJSON(
             ok: true,
@@ -1545,8 +1568,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     }
 
     func hideWindow() {
-        pendingHide = true
         pendingShow = false
+        // Already hiding: the running hide covers this request. A show queued
+        // after this point still runs once the hide completes.
+        if isHideInProgress { return }
+        pendingHide = true
         startPendingWindowTransition()
     }
 
@@ -1736,6 +1762,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     private func performHideWindow() {
         pendingHide = false
         guard let window = window else { return }
+        isHideInProgress = true
         NotificationCenter.default.post(name: .launchpadWindowWillHide, object: window)
 
         let wasVisible = windowIsVisible
@@ -1755,8 +1782,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
             }
             self.appStore.searchText = ""
             self.appStore.openFolder = nil
+            // A folder closed this way never runs FolderView.finishEditing().
+            self.appStore.isFolderNameEditing = false
             self.appStore.saveAllOrder()
             NotificationCenter.default.post(name: .launchpadWindowHidden, object: nil)
+            self.isHideInProgress = false
             if let source = self.pendingWallpaperGuideSource {
                 self.pendingWallpaperGuideSource = nil
                 if !self.isTerminating && !self.wallpaperPermissionGuide.open(
@@ -1778,7 +1808,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
             }
         }
 
-        if (!windowIsVisible && window.alphaValue <= 0.01) || isTerminating {
+        // finalize resets alpha to 1 after orderOut, so also treat an
+        // ordered-out window as already hidden instead of fading it again.
+        if (!windowIsVisible && (window.alphaValue <= 0.01 || !window.isVisible)) || isTerminating {
             if shouldPlaySound {
                 SoundManager.shared.play(.launchpadClose)
             }
@@ -1840,9 +1872,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if isHeadlessCLIRuntime {
             // TUI/CLI helper process should not absorb Dock reopen events.
-            isTerminating = true
-            NSApp.terminate(nil)
-            return true
+            exitHeadlessProcess(0)
         }
         if isAnimatingWindow {
             // Dock activation can overlap auto-hide. isVisible remains true
@@ -1859,6 +1889,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        LaunchNextCLI.restoreTerminalIfNeeded()
         wallpaperPermissionGuide.dismiss()
         stopCLIEndpointMonitor()
         ControllerInputManager.shared.stop()

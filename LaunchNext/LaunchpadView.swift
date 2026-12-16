@@ -2459,6 +2459,8 @@ extension LaunchpadView {
                 withAnimation(LNAnimations.springFast) {
                     appStore.openFolder = nil
                 }
+                // Esc during a rename closes the folder without finishEditing().
+                appStore.isFolderNameEditing = false
                 if let folder = closingFolder,
                    let idx = filteredItems.firstIndex(of: .folder(folder)) {
                     isKeyboardNavigationActive = true
@@ -2495,6 +2497,10 @@ extension LaunchpadView {
             AppDelegate.shared?.hideWindow()
             return nil
         }
+
+        // Settings and onboarding own the keyboard while shown (text fields,
+        // default buttons); only the Esc handling above applies to them.
+        if appStore.isSetting || appStore.shouldShowOnboarding { return event }
 
         guard !filteredItems.isEmpty else { return event }
         // A fresh key press may bounce at an edge again; its repeats may not.
