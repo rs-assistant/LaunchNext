@@ -1,0 +1,90 @@
+name: Build From Source
+
+# Personal-fork build: compiles the app from this repository's sources with
+# ad-hoc signing (no Apple Developer account) and uploads it as an artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - claude/practical-keller-v3p0x7
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-from-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Build SwiftUpdater (universal)
+        run: |
+          swift build \
+            --package-path UpdaterScripts/SwiftUpdater \
+            --configuration release \
+            --arch arm64 \
+            --arch x86_64 \
+            --product SwiftUpdater
+
+      - name: Build LaunchNext (universal, ad-hoc signed)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project LaunchNext.xcodeproj \
+            -scheme LaunchNext \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            build 2>&1 | tee build/xcodebuild.log | tail -n 400
+
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release/LaunchNext.app"
+          test -d "${APP}"
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+          codesign -dv --verbose=2 "${APP}" 2>&1 | sed -n '1,20p'
+          lipo -archs "${APP}/Contents/MacOS/LaunchNext"
+          lipo -archs "${APP}/Contents/Resources/Updater/SwiftUpdater"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP}/Contents/Info.plist")"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          mkdir -p dist
+          ZIP="LaunchNext-${VERSION}-${SHORT_SHA}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "dist/${ZIP}"
+          (cd dist && shasum -a 256 "${ZIP}" | tee checksums.txt)
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaunchNext-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log-${{ github.sha }}
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
