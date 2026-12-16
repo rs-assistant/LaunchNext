@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, macos-26-intel]
+        runner: [macos-27]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -45,7 +45,7 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          echo "::notice title=Toolchain::$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(uname -m)"
+          echo "::notice title=Toolchain::$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(uname -m) / $(swift --version 2>&1 | head -n 1)"
           swift --version
 
       - name: Build SwiftUpdater (universal)
