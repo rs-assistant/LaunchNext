@@ -29,14 +29,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 26
+      # The sources use macOS 27 SDK symbols (behind availability checks), so
+      # the newest Xcode on the runner is required.
+      - name: Select the newest Xcode
         run: |
           set -euo pipefail
-          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          echo "::notice title=Installed Xcodes::$(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+          XCODE="$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1 || true)"
           if [[ -z "${XCODE}" ]]; then
-            echo "No Xcode 26 on this runner:" >&2
-            ls -d /Applications/Xcode*.app >&2
-            exit 1
+            XCODE="$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -n 1)"
           fi
           sudo xcode-select -s "${XCODE}"
 
