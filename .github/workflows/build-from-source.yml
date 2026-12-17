@@ -16,6 +16,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - claude/practical-keller-v3p0x7
 
 permissions:
