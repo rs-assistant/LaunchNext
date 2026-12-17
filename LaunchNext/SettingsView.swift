@@ -249,6 +249,11 @@ struct SettingsView: View {
             syncLayoutModePreviewScopeToRuntime()
         }
         .onChange(of: selectedSection) { _, newSection in
+            // The shortcut recorder lives in a single section; leaving it must not
+            // keep swallowing keystrokes with the global hotkey unregistered.
+            if capturingShortcutTarget != nil {
+                stopShortcutCapture(cancel: true)
+            }
             guard newSection == .updates else { return }
             guard appStore.updateState != .checking else { return }
 
@@ -5744,6 +5749,13 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         let destDir = destParent.appendingPathComponent(folderName, isDirectory: true)
         let fm = FileManager.default
 
+        // Exporting into the data folder itself would copy the folder into itself.
+        if isSameOrDescendant(destDir, of: sourceDir) {
+            throw NSError(domain: "LaunchNextBackup",
+                          code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "The backup folder cannot be inside the LaunchNext data folder."])
+        }
+
         func performExport() throws {
             try copyDirectory(from: sourceDir, to: destDir)
             exportPreferences(to: destDir)
@@ -5915,7 +5927,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                     do {
                         try performImport(importData: importData, importPrefs: importPrefs, allowedPrefKeys: keys)
                     } catch {
-                        // Ignore failed import
+                        showBackupExportError(error, title: "Import Failed")
                     }
                 }
             } else {
@@ -5927,7 +5939,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                 try performImport(importData: importData, importPrefs: importPrefs, allowedPrefKeys: keys)
             }
         } catch {
-            // Ignore errors or surface a user-facing message if desired
+            showBackupExportError(error, title: "Import Failed")
         }
     }
 
@@ -5974,6 +5986,13 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
             // Merge with existing prefs to avoid wiping unselected keys
             var current = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            // A backup from before dual-mode appearance carries only the legacy
+            // appearance keys. Drop this Mac's dual-mode value so those imported
+            // legacy values are migrated instead of being ignored.
+            if incoming[AppStore.dualModeAppearanceSettingsKey] == nil,
+               incoming["iconScale"] != nil || incoming["iconLabelFontSize"] != nil {
+                current.removeValue(forKey: AppStore.dualModeAppearanceSettingsKey)
+            }
             incoming.forEach { current[$0.key] = $0.value }
             UserDefaults.standard.setPersistentDomain(current, forName: domain)
         } catch {
@@ -6088,15 +6107,59 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     private func replaceDirectory(with src: URL, at dst: URL) throws {
         let fm = FileManager.default
+        if isSameOrDescendant(src, of: dst) || isSameOrDescendant(dst, of: src) {
+            throw NSError(domain: "LaunchNextBackup",
+                          code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "The backup folder cannot be inside the LaunchNext data folder."])
+        }
         // Ensure parent directory exists
         let parent = dst.deletingLastPathComponent()
         if !fm.fileExists(atPath: parent.path) {
             try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        if fm.fileExists(atPath: dst.path) {
-            try fm.removeItem(at: dst)
+
+        // Copy into a temporary sibling first so a failed copy never touches the live data.
+        let token = UUID().uuidString
+        let staging = parent.appendingPathComponent(".\(dst.lastPathComponent).import-\(token)", isDirectory: true)
+        let previous = parent.appendingPathComponent(".\(dst.lastPathComponent).old-\(token)", isDirectory: true)
+        do {
+            try fm.copyItem(at: src, to: staging)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
         }
-        try fm.copyItem(at: src, to: dst)
+
+        let hadExisting = fm.fileExists(atPath: dst.path)
+        if hadExisting {
+            do {
+                try fm.moveItem(at: dst, to: previous)
+            } catch {
+                try? fm.removeItem(at: staging)
+                throw error
+            }
+        }
+
+        do {
+            try fm.moveItem(at: staging, to: dst)
+        } catch {
+            if hadExisting {
+                try? fm.moveItem(at: previous, to: dst)
+            }
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+
+        if hadExisting {
+            try? fm.removeItem(at: previous)
+        }
+    }
+
+    /// Returns true when `url` is `ancestor` itself or lives somewhere inside it.
+    private func isSameOrDescendant(_ url: URL, of ancestor: URL) -> Bool {
+        let child = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let parent = ancestor.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        guard child.count >= parent.count else { return false }
+        return Array(child.prefix(parent.count)) == parent
     }
 
     private func backupExportLooksComplete(_ folder: URL) -> Bool {
@@ -6130,11 +6193,13 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         return (fileStat.st_mode & S_IFMT) == S_IFSOCK
     }
 
-    private func showBackupExportError(_ error: Error) {
+    private func showBackupExportError(_ error: Error,
+                                       title: String = "Backup Failed",
+                                       fallbackMessage: String = "LaunchNext could not create a complete backup.") {
         let alert = NSAlert()
-        alert.messageText = "Backup Failed"
+        alert.messageText = title
         let message = (error as NSError).localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        alert.informativeText = message.isEmpty ? "LaunchNext could not create a complete backup." : message
+        alert.informativeText = message.isEmpty ? fallbackMessage : message
         alert.alertStyle = .warning
         alert.addButton(withTitle: appStore.localized(.okButton))
 

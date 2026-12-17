@@ -48,6 +48,7 @@ enum LaunchNextCLIIPCClient {
         }
         defer { close(fd) }
 
+        disableSigPipe(fd: fd)
         setSocketTimeout(fd: fd, seconds: 2)
 
         guard connectSocket(fd: fd, socketPath: socketPath) else {
@@ -71,6 +72,15 @@ enum LaunchNextCLIIPCClient {
             return .success(response.output ?? "")
         }
         return .failure(response.error ?? "CLI request failed.")
+    }
+
+    /// Prevents a peer that closed early from killing this process with SIGPIPE;
+    /// writes then fail with EPIPE instead, which `writeAll` reports as failure.
+    static func disableSigPipe(fd: Int32) {
+        var enabled: Int32 = 1
+        _ = withUnsafePointer(to: &enabled) {
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, $0, socklen_t(MemoryLayout<Int32>.size))
+        }
     }
 
     private static func setSocketTimeout(fd: Int32, seconds: Int) {
@@ -268,6 +278,7 @@ final class LaunchNextCLIIPCServer {
                 break
             }
             setBlocking(fd: clientFD)
+            LaunchNextCLIIPCClient.disableSigPipe(fd: clientFD)
 
             queue.async { [weak self] in
                 self?.handleClient(clientFD)

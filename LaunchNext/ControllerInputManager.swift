@@ -22,8 +22,15 @@ final class ControllerInputManager: ObservableObject {
     static let shared = ControllerInputManager()
 
     private struct DirectionState {
+        // Effective (combined) direction per axis, which drives move/repeat.
         var horizontal: Int = 0
         var vertical: Int = 0
+        // Raw per-source values; the d-pad and left thumbstick report
+        // independently, so one going neutral must not release the other.
+        var dpadHorizontal: Int = 0
+        var dpadVertical: Int = 0
+        var thumbstickHorizontal: Int = 0
+        var thumbstickVertical: Int = 0
         var repeatTimers: [ControllerCommand.Direction: DispatchSourceTimer] = [:]
     }
 
@@ -135,12 +142,12 @@ final class ControllerInputManager: ObservableObject {
     private func configure(gamepad: GCExtendedGamepad, controller: GCController) {
         gamepad.dpad.valueChangedHandler = { [weak self, weak controller] _, xValue, yValue in
             guard let controller else { return }
-            self?.handleDirectionalInput(from: controller, horizontal: xValue, vertical: yValue)
+            self?.handleDirectionalInput(from: controller, source: .dpad, horizontal: xValue, vertical: yValue)
         }
 
         gamepad.leftThumbstick.valueChangedHandler = { [weak self, weak controller] _, xValue, yValue in
             guard let controller else { return }
-            self?.handleDirectionalInput(from: controller, horizontal: xValue, vertical: yValue)
+            self?.handleDirectionalInput(from: controller, source: .thumbstick, horizontal: xValue, vertical: yValue)
         }
 
         gamepad.buttonA.valueChangedHandler = { [weak self] _, _, pressed in
@@ -169,7 +176,7 @@ final class ControllerInputManager: ObservableObject {
 
         microGamepad.dpad.valueChangedHandler = { [weak self, weak controller] _, xValue, yValue in
             guard let controller else { return }
-            self?.handleDirectionalInput(from: controller, horizontal: xValue, vertical: yValue)
+            self?.handleDirectionalInput(from: controller, source: .dpad, horizontal: xValue, vertical: yValue)
         }
 
         microGamepad.buttonA.valueChangedHandler = { [weak self] _, _, pressed in
@@ -183,27 +190,50 @@ final class ControllerInputManager: ObservableObject {
         }
     }
 
-    private func handleDirectionalInput(from controller: GCController, horizontal: Float?, vertical: Float?) {
+    private func handleDirectionalInput(from controller: GCController,
+                                        source: InputSource,
+                                        horizontal: Float?,
+                                        vertical: Float?) {
         let identifier = ObjectIdentifier(controller)
         var state = directionStates[identifier] ?? DirectionState()
 
         if let horizontal {
             let direction = discreteDirection(from: horizontal)
+            switch source {
+            case .dpad: state.dpadHorizontal = direction
+            case .thumbstick: state.thumbstickHorizontal = direction
+            }
             state = updateState(state,
                                 for: identifier,
                                 axis: .horizontal,
-                                newValue: direction)
+                                newValue: combinedDirection(dpad: state.dpadHorizontal,
+                                                            thumbstick: state.thumbstickHorizontal))
         }
 
         if let vertical {
             let direction = discreteDirection(from: vertical)
+            switch source {
+            case .dpad: state.dpadVertical = direction
+            case .thumbstick: state.thumbstickVertical = direction
+            }
             state = updateState(state,
                                 for: identifier,
                                 axis: .vertical,
-                                newValue: direction)
+                                newValue: combinedDirection(dpad: state.dpadVertical,
+                                                            thumbstick: state.thumbstickVertical))
         }
 
         directionStates[identifier] = state
+    }
+
+    /// The d-pad wins while held; otherwise the thumbstick's direction applies.
+    private func combinedDirection(dpad: Int, thumbstick: Int) -> Int {
+        dpad != 0 ? dpad : thumbstick
+    }
+
+    private enum InputSource {
+        case dpad
+        case thumbstick
     }
 
     private enum Axis {

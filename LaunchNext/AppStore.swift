@@ -586,6 +586,10 @@ final class AppStore: ObservableObject {
     private static let lastUpdateCheckKey = "lastUpdateCheckTimestamp"
     private static let automaticUpdateInterval: TimeInterval = 60 * 60 * 24
     private static let automaticUpdateRetryCount = 3
+    // The repeating timer fires one interval after scheduling, while the
+    // initial check is stamped a few seconds later; allow some slack so a tick
+    // is not skipped just because slightly less than a full interval elapsed.
+    private static let automaticUpdateTolerance: TimeInterval = 60 * 10
     private static let automaticUpdateRetryDelay: TimeInterval = 10
     private static let defaultLaunchpadOpenSound = "Submarine"
     private static let defaultLaunchpadCloseSound = "Glass"
@@ -636,8 +640,12 @@ final class AppStore: ObservableObject {
                   let rawModifiers = dictionary["modifiers"] as? Int else {
                 return nil
             }
-            self.keyCode = UInt16(rawKeyCode)
-            self.modifiersRawValue = NSEvent.ModifierFlags.RawValue(rawModifiers)
+            guard let keyCode = UInt16(exactly: rawKeyCode),
+                  let modifiers = NSEvent.ModifierFlags.RawValue(exactly: rawModifiers) else {
+                return nil
+            }
+            self.keyCode = keyCode
+            self.modifiersRawValue = modifiers
         }
 
         var modifierFlags: NSEvent.ModifierFlags {
@@ -1014,6 +1022,11 @@ final class AppStore: ObservableObject {
 
     private func reloadAppearancePreferencesFromDefaults() {
         let defaults = UserDefaults.standard
+        // Snapshot the imported appearance values before any property below is
+        // assigned: didSet observers (e.g. isFullscreenMode) write the current
+        // in-memory proxies back to the legacy keys and would clobber them.
+        let storedDualModeAppearance = Self.loadDualModeAppearanceSettings(from: defaults)
+        let importedLegacyAppearance = Self.legacyAppearanceSettings(from: defaults)
 
         if let raw = defaults.string(forKey: Self.sidebarIconPresetKey),
            let preset = SidebarIconPreset(rawValue: raw) {
@@ -1081,11 +1094,11 @@ final class AppStore: ObservableObject {
         folderPopoverWidthFactor = Self.clampFolderWidth(defaults.object(forKey: "folderPopoverWidthFactor") as? Double ?? Self.defaultFolderPopoverWidth)
         folderPopoverHeightFactor = Self.clampFolderHeight(defaults.object(forKey: "folderPopoverHeightFactor") as? Double ?? Self.defaultFolderPopoverHeight)
 
-        if let storedDualModeAppearance = Self.loadDualModeAppearanceSettings(from: defaults) {
+        if let storedDualModeAppearance {
             dualModeAppearanceSettings = storedDualModeAppearance
         } else {
-            let legacy = Self.legacyAppearanceSettings(from: defaults)
-            dualModeAppearanceSettings = DualModeAppearanceSettings(fullscreen: legacy, compact: legacy)
+            dualModeAppearanceSettings = DualModeAppearanceSettings(fullscreen: importedLegacyAppearance,
+                                                                    compact: importedLegacyAppearance)
             persistDualModeAppearanceSettings()
         }
         syncActiveAppearanceProxies(from: currentAppearanceLayoutMode)
@@ -1130,6 +1143,9 @@ final class AppStore: ObservableObject {
         gestureSelectedDeviceIDs = Array(Set(UserDefaults.standard.stringArray(forKey: Self.gestureSelectedDeviceIDsKey) ?? [])).sorted()
         gestureShowAllInputDevices = UserDefaults.standard.object(forKey: Self.gestureShowAllInputDevicesKey) as? Bool ?? false
 
+        reloadGeneralPreferencesFromDefaults()
+        reloadCustomTitlesFromDefaults()
+
         // Apply hidden filtering immediately
         pruneHiddenAppsFromAppList()
         applyHiddenFilteringToOpenFolder()
@@ -1138,6 +1154,63 @@ final class AppStore: ObservableObject {
         triggerFolderUpdate()
         triggerGridRefresh()
         refreshGestureDeviceInventory()
+    }
+
+    /// General-tab keys that the import allow-list restores but that were
+    /// previously only read at init.
+    private func reloadGeneralPreferencesFromDefaults() {
+        let defaults = UserDefaults.standard
+
+        if let raw = defaults.string(forKey: "preferredLanguage"),
+           let lang = AppLanguage(rawValue: raw) {
+            preferredLanguage = lang
+        } else {
+            preferredLanguage = .system
+        }
+        isLayoutLocked = defaults.object(forKey: Self.lockLayoutKey) as? Bool ?? false
+        showQuickRefreshButton = defaults.object(forKey: Self.showQuickRefreshButtonKey) as? Bool ?? false
+
+        if let stored = defaults.object(forKey: Self.dockDragEnabledKey) as? Bool {
+            dockDragEnabled = stored
+        }
+        if let raw = defaults.string(forKey: Self.dockDragSideKey),
+           let side = DockDragSide(rawValue: raw),
+           side != .disabled {
+            dockDragSide = side
+        }
+        dockDragTriggerDistance = Self.clampDockDragTriggerDistance(
+            defaults.object(forKey: Self.dockDragTriggerDistanceKey) as? Double ?? Self.defaultDockDragTriggerDistance
+        )
+
+        hotCornerEnabled = defaults.object(forKey: Self.hotCornerEnabledKey) as? Bool ?? false
+        if let raw = defaults.string(forKey: Self.hotCornerPositionKey),
+           let position = HotCornerPosition(rawValue: raw) {
+            hotCornerPosition = position
+        }
+        hotCornerTriggerDelay = Self.clampHotCornerTriggerDelay(
+            defaults.object(forKey: Self.hotCornerTriggerDelayKey) as? Double ?? Self.defaultHotCornerTriggerDelay
+        )
+        hotCornerHitboxSize = Self.clampHotCornerHitboxSize(
+            defaults.object(forKey: Self.hotCornerHitboxSizeKey) as? Double ?? Self.defaultHotCornerHitboxSize
+        )
+        hotCornerToggleWhenOpen = defaults.object(forKey: Self.hotCornerToggleWhenOpenKey) as? Bool ?? false
+
+        gameControllerEnabled = defaults.object(forKey: Self.gameControllerEnabledKey) as? Bool ?? false
+        gameControllerMenuTogglesLaunchpad = defaults.object(forKey: Self.gameControllerMenuToggleKey) as? Bool ?? true
+    }
+
+    /// Re-reads imported custom titles and re-applies the ones that changed to
+    /// the loaded apps. Assigning `customTitles` persists the freshly loaded
+    /// dictionary, so nothing stale is written back.
+    private func reloadCustomTitlesFromDefaults() {
+        let previous = customTitles
+        let reloaded = Self.loadCustomTitles()
+        guard reloaded != previous else { return }
+        customTitles = reloaded
+        let changedPaths = Set(previous.keys).union(reloaded.keys).filter { previous[$0] != reloaded[$0] }
+        for path in changedPaths {
+            applyCustomTitleOverride(for: URL(fileURLWithPath: path), title: reloaded[path])
+        }
     }
 
     func refreshGestureDeviceInventory() {
@@ -1875,7 +1948,8 @@ final class AppStore: ObservableObject {
     @Published var updateState: UpdateState = .idle
 
     @Published var autoCheckForUpdates: Bool = {
-        if UserDefaults.standard.object(forKey: "autoCheckForUpdates") == nil { return true }
+        // Off by default for this fork; an explicit user choice is honoured.
+        if UserDefaults.standard.object(forKey: "autoCheckForUpdates") == nil { return false }
         return UserDefaults.standard.bool(forKey: "autoCheckForUpdates")
     }() {
         didSet {
@@ -3990,8 +4064,21 @@ final class AppStore: ObservableObject {
         // 更新应用列表
         self.apps = updatedApps
         pruneHiddenAppsFromAppList()
-        self.folders = sanitizedFolders(reconciledFolders)
-        if engineChanged, let openID = openFolder?.id {
+        let sanitizedReconciledFolders = sanitizedFolders(reconciledFolders)
+        // A folder whose members were all removed by this reconcile (uninstalled
+        // or hidden) is dropped; offline members are kept by refreshedApp, so
+        // such folders never empty out here. The merge below leaves an empty
+        // slot in place of a dropped folder, preserving page layout.
+        var emptiedFolderIDs = Set<String>()
+        for (old, new) in zip(folders, sanitizedReconciledFolders) where old.id == new.id && !old.apps.isEmpty && new.apps.isEmpty {
+            emptiedFolderIDs.insert(old.id)
+        }
+        self.folders = emptiedFolderIDs.isEmpty
+            ? sanitizedReconciledFolders
+            : sanitizedReconciledFolders.filter { !emptiedFolderIDs.contains($0.id) }
+        if let openID = openFolder?.id, emptiedFolderIDs.contains(openID) {
+            openFolder = nil
+        } else if engineChanged, let openID = openFolder?.id {
             openFolder = folders.first { $0.id == openID }
         }
 
@@ -4617,14 +4704,25 @@ final class AppStore: ObservableObject {
         for (idx, _) in placeholders {
             newItems[idx] = .empty(UUID().uuidString)
         }
-        // 选择放置文件夹的位置：优先 insertIndex，否则用最小索引；夹紧范围并用替换而非插入
-        let baseIndex = placeholders.map { $0.0 }.min() ?? min(newItems.count - 1, max(0, insertIndex ?? (newItems.count - 1)))
-        let desiredIndex = insertIndex ?? baseIndex
-        let safeIndex = min(max(0, desiredIndex), max(0, newItems.count - 1))
-        if newItems.isEmpty {
-            newItems = [.folder(folder)]
+        // 选择放置文件夹的位置：优先 insertIndex，否则用最小索引；用替换而非插入。
+        // 只替换刚腾出的槽位或空槽，绝不覆盖无关的应用/文件夹（CLI 可传任意 index）。
+        let placeholderIndices = Set(placeholders.map { $0.0 })
+        var targetIndex: Int? = nil
+        if let insertIndex, newItems.indices.contains(insertIndex) {
+            if placeholderIndices.contains(insertIndex) {
+                targetIndex = insertIndex
+            } else if case .empty = newItems[insertIndex] {
+                targetIndex = insertIndex
+            }
+        }
+        if targetIndex == nil {
+            targetIndex = placeholderIndices.min()
+        }
+        if let targetIndex {
+            newItems[targetIndex] = .folder(folder)
         } else {
-            newItems[safeIndex] = .folder(folder)
+            // 没有可安全替换的槽位：追加到末尾，避免丢失已有条目
+            newItems.append(.folder(folder))
         }
         self.items = filteredItemsRemovingHidden(from: newItems)
         // 单页内自动补位：将该页内的空槽移到页尾
@@ -6068,6 +6166,10 @@ final class AppStore: ObservableObject {
             cacheManager.preloadIcons(for: appPaths)
         }
 
+        // A remembered page index can point past the end of the current layout.
+        if !items.isEmpty {
+            clampCurrentPageWithinBounds()
+        }
         cacheManager.smartPreloadIcons(for: items, currentPage: currentPage, itemsPerPage: itemsPerPage)
 
         if isInitialLoading {
@@ -6146,7 +6248,7 @@ final class AppStore: ObservableObject {
         let resolved = url.resolvingSymlinksInPath()
         guard resolved.pathExtension.caseInsensitiveCompare("app") == .orderedSame else { return false }
         guard FileManager.default.fileExists(atPath: resolved.path) else { return false }
-        return hideApp(atPath: resolved.path)
+        return hideApp(atPath: layoutPathForHiding(original: url, resolved: resolved))
     }
 
     @discardableResult
@@ -6161,8 +6263,7 @@ final class AppStore: ObservableObject {
         guard didInsert else { return false }
 
         syncHiddenApplicationInventory(adding: removeHiddenAppMetadata(forPath: path).map { [$0] } ?? [])
-        items = filteredItemsRemovingHidden(from: items)
-        folders = sanitizedFolders(folders)
+        applyNewlyHiddenPathsToLayout()
         applyHiddenFilteringToOpenFolder()
         compactItemsWithinPages()
         removeEmptyPages()
@@ -6179,7 +6280,7 @@ final class AppStore: ObservableObject {
             let resolved = url.resolvingSymlinksInPath()
             guard resolved.pathExtension.caseInsensitiveCompare("app") == .orderedSame else { return nil }
             guard FileManager.default.fileExists(atPath: resolved.path) else { return nil }
-            return resolved.path
+            return layoutPathForHiding(original: url, resolved: resolved)
         }
 
         guard !resolvedPaths.isEmpty else { return false }
@@ -6199,8 +6300,7 @@ final class AppStore: ObservableObject {
         // One inventory update, so the search index is rebuilt once.
         syncHiddenApplicationInventory(adding: resolvedPaths.compactMap { removeHiddenAppMetadata(forPath: $0) })
 
-        items = filteredItemsRemovingHidden(from: items)
-        folders = sanitizedFolders(folders)
+        applyNewlyHiddenPathsToLayout()
         applyHiddenFilteringToOpenFolder()
         compactItemsWithinPages()
         removeEmptyPages()
@@ -6241,6 +6341,40 @@ final class AppStore: ObservableObject {
         triggerGridRefresh()
         updateCacheAfterChanges()
         saveAllOrder()
+    }
+
+    /// The hidden filters compare against `app.url.path`, so store the spelling
+    /// the layout already uses for this app (it may be reached via a symlink).
+    private func layoutPathForHiding(original url: URL, resolved: URL) -> String {
+        var known: [AppInfo] = apps
+        known.append(contentsOf: folders.flatMap(\.apps))
+        for item in items {
+            if case .app(let app) = item { known.append(app) }
+        }
+        for spelling in [url.path, resolved.path] where known.contains(where: { $0.url.path == spelling }) {
+            return spelling
+        }
+        if let match = known.first(where: { $0.url.resolvingSymlinksInPath().path == resolved.path }) {
+            return match.url.path
+        }
+        return resolved.path
+    }
+
+    /// Applies newly hidden paths in place, like uninstall/add-to-folder: hidden
+    /// apps, and folders emptied by hiding, leave an empty slot so later pages
+    /// keep their layout; callers then compact within pages.
+    private func applyNewlyHiddenPathsToLayout() {
+        items = filteredItemsRemovingHidden(from: items, leavingEmptySlots: true)
+        let previousFolders = folders
+        let sanitized = sanitizedFolders(previousFolders)
+        var emptiedFolderIDs = Set<String>()
+        for (old, new) in zip(previousFolders, sanitized) where !old.apps.isEmpty && new.apps.isEmpty {
+            emptiedFolderIDs.insert(old.id)
+        }
+        folders = emptiedFolderIDs.isEmpty ? sanitized : sanitized.filter { !emptiedFolderIDs.contains($0.id) }
+        if let openID = openFolder?.id, emptiedFolderIDs.contains(openID) {
+            openFolder = nil
+        }
     }
 
     /// Removes a newly hidden app from `apps` and returns its metadata for search.
@@ -6331,7 +6465,10 @@ final class AppStore: ObservableObject {
         return didChange ? result : input
     }
 
-    private func filteredItemsRemovingHidden(from input: [LaunchpadItem]) -> [LaunchpadItem] {
+    /// With `leavingEmptySlots`, removed entries (and folders emptied by the
+    /// filter) become `.empty` slots instead of shifting every later page.
+    private func filteredItemsRemovingHidden(from input: [LaunchpadItem],
+                                             leavingEmptySlots: Bool = false) -> [LaunchpadItem] {
         guard !hiddenAppPaths.isEmpty else { return input }
         let hidden = hiddenAppPaths
         var result: [LaunchpadItem] = []
@@ -6342,6 +6479,7 @@ final class AppStore: ObservableObject {
             case .app(let app):
                 if hidden.contains(app.url.path) {
                     didChange = true
+                    if leavingEmptySlots { result.append(.empty(UUID().uuidString)) }
                     continue
                 }
                 result.append(.app(app))
@@ -6350,6 +6488,7 @@ final class AppStore: ObservableObject {
                 let path = standardizedFilePath(rawPath)
                 if hidden.contains(rawPath) || hidden.contains(path) {
                     didChange = true
+                    if leavingEmptySlots { result.append(.empty(UUID().uuidString)) }
                     continue
                 }
                 result.append(.missingApp(placeholder))
@@ -6357,6 +6496,10 @@ final class AppStore: ObservableObject {
                 let filteredFolder = filteredFolderRemovingHidden(from: folder, hidden: hidden)
                 if filteredFolder.apps.count != folder.apps.count {
                     didChange = true
+                    if leavingEmptySlots && filteredFolder.apps.isEmpty && !folder.apps.isEmpty {
+                        result.append(.empty(UUID().uuidString))
+                        continue
+                    }
                 }
                 result.append(.folder(filteredFolder))
             case .empty:
@@ -7048,7 +7191,7 @@ final class AppStore: ObservableObject {
             }
             // Commit and reload in one main-actor turn. No queued callback may
             // apply this layout over a subsequent import, reset or preset.
-            let result = try convert(NativeLaunchpadImporter(modelContext: modelContext, applications: index))
+            let result = try convert(NativeLaunchpadImporter(modelContext: modelContext, applications: index, itemsPerPage: itemsPerPage))
             applyImportedOrderAndFolders(discoveryIndex: index.discoveryIndex)
             scanApplicationsWithOrderPreservation()
             triggerGridRefresh()
@@ -7308,7 +7451,8 @@ final class AppStore: ObservableObject {
     private func performAutomaticUpdateCheckIfNeeded() {
         guard autoCheckForUpdates else { return }
         let now = Date()
-        if let last = lastUpdateCheck, now.timeIntervalSince(last) < Self.automaticUpdateInterval {
+        if let last = lastUpdateCheck,
+           now.timeIntervalSince(last) < Self.automaticUpdateInterval - Self.automaticUpdateTolerance {
             return
         }
         checkForUpdates(automaticRetriesRemaining: Self.automaticUpdateRetryCount)

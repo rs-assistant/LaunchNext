@@ -60,6 +60,14 @@ final class GridReorderPlanTests: XCTestCase {
         XCTAssertEqual(plan.slots, [0, 5, 1, 2, 3, 4])
     }
 
+    func testBackwardCascadeStopsAtVacatedSourceSlot() throws {
+        let occupied = [Bool](repeating: true, count: 6)
+        let plan = try makePlan(occupied, from: 4, to: 1, perPage: 3)
+        XCTAssertEqual(plan.slots, [0, 4, 1, 2, 3, 5],
+                       "the source page's freed slot must absorb the cascade instead of adding a page")
+        XCTAssertEqual(plan.destinationIndex, 1)
+    }
+
     // MARK: - Page creation and removal
 
     func testMoveOntoNewTrailingPage() throws {

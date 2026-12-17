@@ -77,6 +77,28 @@ struct LaunchNextCLIArguments {
 enum LaunchNextCLI {
     private static let cliHistoryMaxCount = 200
 
+    // Terminal settings saved while the TUI line editor has stdin in raw mode.
+    // Kept globally so exit paths on other threads (GUI disconnect, Dock
+    // reopen) can restore echo/canonical mode before the process exits while
+    // the TUI thread is still blocked in read().
+    nonisolated(unsafe) private static var rawModeOriginalTermios: termios?
+    nonisolated(unsafe) private static let terminalStateLock = NSLock()
+
+    nonisolated private static func setRawModeOriginalTermios(_ value: termios?) {
+        terminalStateLock.lock()
+        rawModeOriginalTermios = value
+        terminalStateLock.unlock()
+    }
+
+    /// Restores the terminal mode saved before entering raw mode, if any.
+    nonisolated static func restoreTerminalIfNeeded() {
+        terminalStateLock.lock()
+        defer { terminalStateLock.unlock() }
+        guard var original = rawModeOriginalTermios else { return }
+        rawModeOriginalTermios = nil
+        _ = tcsetattr(STDIN_FILENO, TCSAFLUSH, &original)
+    }
+
     @discardableResult
     static func run(parsed: LaunchNextCLIArguments = .parse(), context: LaunchNextCLIContext = LaunchNextCLIContext()) -> Int32 {
         switch parsed.mode {
@@ -748,12 +770,13 @@ enum LaunchNextCLI {
                 }
             }
 
+            LaunchNextCLI.setRawModeOriginalTermios(original)
             guard tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0 else {
+                LaunchNextCLI.setRawModeOriginalTermios(nil)
                 return Swift.readLine(strippingNewline: true)
             }
             defer {
-                var restored = original
-                _ = tcsetattr(STDIN_FILENO, TCSAFLUSH, &restored)
+                LaunchNextCLI.restoreTerminalIfNeeded()
             }
 
             var buffer: [Character] = []

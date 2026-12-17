@@ -28,9 +28,15 @@ struct GridReorderPlan {
                 }
                 var slice = Array(slots[start..<end])
                 slice.insert(moving, at: local)
-                let spilled = slice.removeLast()
+                // A free slot on this page, such as the one the source vacated,
+                // absorbs the insertion. Only a full page pushes its last item on.
+                if let free = slice.lastIndex(where: { !isOccupied($0) }) {
+                    slice.remove(at: free)
+                    carry = nil
+                } else {
+                    carry = slice.removeLast()
+                }
                 slots.replaceSubrange(start..<end, with: slice)
-                carry = isOccupied(spilled) ? spilled : nil
                 page += 1
                 local = 0
             }

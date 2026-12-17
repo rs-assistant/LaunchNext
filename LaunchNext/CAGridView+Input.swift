@@ -216,6 +216,14 @@ extension CAGridView {
     }
 
     private func endPreciseDrag(from startPage: Int, velocity: CGFloat) {
+        // Resting fingers then lifting them ends a gesture that never began.
+        // Its delta must not flip a page using the previous swipe's distance.
+        guard isDragging else {
+            if !isScrollAnimating {
+                navigateToPage(currentPage)
+            }
+            return
+        }
         isDragging = false
 
         let threshold = (bounds.width + pageSpacing) * 0.15
@@ -229,6 +237,7 @@ extension CAGridView {
             targetPage = startPage - 1
         }
 
+        accumulatedDelta = 0
         navigateToPage(targetPage)
     }
 
@@ -280,13 +289,14 @@ extension CAGridView {
         let direction = scaledDelta > 0 ? 1 : -1
         let effectiveDirection = reverseWheelPagingDirection ? -direction : direction
         let now = Date()
+        let idleTime = now.timeIntervalSince(wheelLastEventAt ?? .distantPast)
         // A pause or a change of direction starts a new burst of wheel steps.
-        if wheelLastDirection != direction
-            || now.timeIntervalSince(wheelLastEventAt ?? .distantPast) > PageEdgeBounce.inputBurstGap {
+        if wheelLastDirection != direction || idleTime > PageEdgeBounce.inputBurstGap {
             wheelBurstBounced = false
         }
         wheelLastEventAt = now
-        if wheelLastDirection != direction {
+        // Sub-threshold steps from long ago must not count toward a new flip.
+        if wheelLastDirection != direction || idleTime > wheelAccumulationTimeout {
             wheelAccumulatedDelta = 0
         }
         wheelLastDirection = direction
@@ -449,7 +459,8 @@ extension CAGridView {
 
             // 如果没有实际拖动（只是点击），则关闭窗口
             if abs(totalDrag) < 5 {
-                navigateToPage(currentPage, animated: false)
+                // The visible page: a click may have interrupted a pending wheel snap.
+                navigateToPage(pageDragStartPage, animated: false)
                 onEmptyAreaClicked?()
                 return
             }
@@ -1324,16 +1335,26 @@ extension CAGridView {
 
         let timer = Timer(timeInterval: edgeDragDelay, repeats: false) { [weak self] _ in
             guard let self = self else { return }
+            self.edgeDragTimer = nil
+            // The drag may have ended or been cancelled since the timer started.
+            guard self.isDraggingItem else { return }
             let targetPage = self.currentPage + direction
 
             // 检查是否需要创建新页面
             if direction > 0 && targetPage >= self.pageCount {
+                // An empty last page already has room; do not append another per hold.
+                let pageStart = self.currentPage * self.itemsPerPage
+                let lastPageIsEmpty = pageStart < self.items.count
+                    && self.items[pageStart...].allSatisfy { item in
+                        if case .empty = item { return true }
+                        return false
+                    }
+                guard !lastPageIsEmpty else { return }
                 // 通知创建新页面
                 self.onRequestNewPage?()
             }
 
             self.navigateToPage(targetPage, animated: true)
-            self.edgeDragTimer = nil
 
             // 翻页后继续检测
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
@@ -1606,6 +1627,7 @@ extension CAGridView {
         dragDropPreview = .none
         pendingDropPreview = nil
         clearDropTargetHighlight()
+        cancelEdgeDragTimer()
         finishDragLanding()
         defer { syncFolderGlass() }
         // Remove both drag representations before restoring the source icon.

@@ -158,7 +158,10 @@ final class CAFolderGridView: NSView {
     private var wheelAccumulatedDelta: CGFloat = 0
     private var wheelLastDirection = 0
     private var wheelLastFlipAt: Date?
+    private var wheelLastEventAt: Date?
     private let wheelFlipCooldown: TimeInterval = 0.15
+    /// Matches CAGridView: partial wheel steps expire after this much idle time.
+    private let wheelAccumulationTimeout: TimeInterval = 1.0
     private var currentHoverIndex: Int?
     private var lastReportedPage: Int?
     private var lastReportedPageCount: Int?
@@ -418,6 +421,17 @@ final class CAFolderGridView: NSView {
         appLayers.forEach { contentLayer.addSublayer($0) }
         if selectedIndex.map({ !apps.indices.contains($0) }) ?? false {
             selectedIndex = apps.indices.first
+        }
+        // Only reuseLayersForReorder remaps indices; follow the dragged app by
+        // identity here, or end the drag if it is gone.
+        if isDraggingItem, let draggingApp {
+            if let index = apps.firstIndex(where: { $0.url == draggingApp.url }) {
+                draggingIndex = index
+                // New layers sit in their home cells; let the next drag event redraw the gap.
+                currentHoverIndex = nil
+            } else {
+                cancelDragging(restoreSource: false, animated: false)
+            }
         }
         updateLayout(animated: false)
     }
@@ -870,16 +884,19 @@ final class CAFolderGridView: NSView {
     private func handleWheelPaging(with scaledDelta: CGFloat) {
         let direction = scaledDelta > 0 ? 1 : -1
         let effectiveDirection = reverseWheelPagingDirection ? -direction : direction
-        if wheelLastDirection != direction {
+        let now = Date()
+        // Sub-threshold steps from long ago must not count toward a new flip.
+        if wheelLastDirection != direction
+            || now.timeIntervalSince(wheelLastEventAt ?? .distantPast) > wheelAccumulationTimeout {
             wheelAccumulatedDelta = 0
         }
+        wheelLastEventAt = now
         wheelLastDirection = direction
         wheelAccumulatedDelta += abs(scaledDelta)
 
         let threshold: CGFloat = 2.0
         guard wheelAccumulatedDelta >= threshold else { return }
 
-        let now = Date()
         if let last = wheelLastFlipAt, now.timeIntervalSince(last) < wheelFlipCooldown {
             return
         }

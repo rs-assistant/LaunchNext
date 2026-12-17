@@ -1,0 +1,264 @@
+name: Build From Source
+
+# Personal-fork build: compiles the app from this repository's sources and
+# uploads it as an artifact.
+#
+# Signing: ad-hoc by default. When the repository secrets below exist, the app
+# is re-signed with a Developer ID certificate and, if the App Store Connect
+# key is also present, notarized and stapled.
+#   MACOS_CERT_P12_BASE64   Developer ID Application certificate + key (.p12), base64
+#   MACOS_CERT_PASSWORD     password of that .p12
+#   ASC_KEY_ID              App Store Connect API key ID        (notarization)
+#   ASC_ISSUER_ID           App Store Connect issuer ID         (notarization)
+#   ASC_KEY_P8_BASE64       the AuthKey_<id>.p8 file, base64    (notarization)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - claude/practical-keller-v3p0x7
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-from-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # macOS arm64 runners are often out of capacity; the Intel runner is a
+    # second chance at getting a build. Either one produces a universal app.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+      HAS_NOTARY_KEY: ${{ secrets.ASC_KEY_P8_BASE64 != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The sources use macOS 27 SDK symbols (behind availability checks), so
+      # the newest Xcode on the runner is required.
+      - name: Select the newest Xcode
+        run: |
+          set -euo pipefail
+          echo "::notice title=Installed Xcodes::$(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+          XCODE="$(ls -d /Applications/Xcode_[0-9]*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1 || true)"
+          if [[ -z "${XCODE}" ]]; then
+            XCODE="$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -n 1)"
+          fi
+          sudo xcode-select -s "${XCODE}"
+          # Older SDKs lack a macOS 27 symbol the sources reference.
+          if [[ "$(basename "${XCODE}")" == Xcode_26* ]]; then
+            echo 'SDK_CONDITIONS=$(inherited) LN_PRE_MACOS27_SDK' >> "${GITHUB_ENV}"
+          else
+            echo 'SDK_CONDITIONS=$(inherited)' >> "${GITHUB_ENV}"
+          fi
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "::notice title=Toolchain::$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(uname -m) / $(swift --version 2>&1 | head -n 1)"
+          swift --version
+
+      - name: Build SwiftUpdater (universal)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          swift build \
+            --package-path UpdaterScripts/SwiftUpdater \
+            --configuration release \
+            --arch arm64 \
+            --arch x86_64 \
+            --product SwiftUpdater 2>&1 | tee build/xcodebuild.log
+
+      - name: Build LaunchNext (universal, ad-hoc signed)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project LaunchNext.xcodeproj \
+            -scheme LaunchNext \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=${SDK_CONDITIONS}" \
+            build 2>&1 | tee -a build/xcodebuild.log | tail -n 400
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project LaunchNext.xcodeproj \
+            -scheme LaunchNext \
+            -destination "platform=macOS" \
+            -derivedDataPath build/DerivedDataTests \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=${SDK_CONDITIONS}" \
+            2>&1 | tee build/xcodebuild-test.log | tail -n 200
+
+      - name: Import Developer ID certificate
+        if: env.HAS_SIGNING_CERT == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="${RUNNER_TEMP}/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          printf '%s' "${CERT_P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          security import "${RUNNER_TEMP}/cert.p12" -k "${KEYCHAIN}" -P "${CERT_PASSWORD}" \
+            -T /usr/bin/codesign -f pkcs12
+          rm -f "${RUNNER_TEMP}/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}" >/dev/null
+          security list-keychains -d user -s "${KEYCHAIN}" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN}" \
+            | awk '/"Developer ID Application:/ { print $2; exit }')"
+          if [[ -z "${IDENTITY}" ]]; then
+            echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
+            security find-identity -v -p codesigning "${KEYCHAIN}"
+            exit 1
+          fi
+          echo "SIGN_KEYCHAIN=${KEYCHAIN}" >> "${GITHUB_ENV}"
+          echo "SIGN_IDENTITY=${IDENTITY}" >> "${GITHUB_ENV}"
+
+      - name: Sign with Developer ID
+        if: env.HAS_SIGNING_CERT == 'true'
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release/LaunchNext.app"
+          sign() {
+            /usr/bin/codesign --force --timestamp --options runtime \
+              --keychain "${SIGN_KEYCHAIN}" --sign "${SIGN_IDENTITY}" "$@"
+          }
+          # Nested code first, inside out.
+          while IFS= read -r -d '' nested; do
+            echo "Signing ${nested}"
+            sign "${nested}"
+          done < <(find "${APP}/Contents" -depth \( -name '*.dylib' -o -name '*.framework' \
+                     -o -name '*.xpc' -o -name '*.appex' \) -print0)
+          sign "${APP}/Contents/Resources/Updater/SwiftUpdater"
+          # Keep the app's own entitlements, minus the debug-only one the notary rejects.
+          ENT="${RUNNER_TEMP}/app.entitlements"
+          codesign -d --entitlements - --xml "${APP}" > "${ENT}" 2>/dev/null || true
+          if [[ -s "${ENT}" ]]; then
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "${ENT}" 2>/dev/null || true
+            sign --entitlements "${ENT}" "${APP}"
+          else
+            sign "${APP}"
+          fi
+          codesign -dv --verbose=2 "${APP}" 2>&1 | grep -E 'Authority=|TeamIdentifier=|flags=' || true
+
+      - name: Notarize and staple
+        if: env.HAS_SIGNING_CERT == 'true' && env.HAS_NOTARY_KEY == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release/LaunchNext.app"
+          KEY="${RUNNER_TEMP}/AuthKey.p8"
+          printf '%s' "${ASC_KEY_P8_BASE64}" | base64 --decode > "${KEY}"
+          SUBMISSION="${RUNNER_TEMP}/notarize.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "${SUBMISSION}"
+          set +e
+          xcrun notarytool submit "${SUBMISSION}" \
+            --key "${KEY}" --key-id "${ASC_KEY_ID}" --issuer "${ASC_ISSUER_ID}" \
+            --wait --timeout 45m --output-format json > "${RUNNER_TEMP}/notary.json"
+          set -e
+          cat "${RUNNER_TEMP}/notary.json"
+          STATUS="$(plutil -extract status raw -o - "${RUNNER_TEMP}/notary.json" 2>/dev/null || true)"
+          ID="$(plutil -extract id raw -o - "${RUNNER_TEMP}/notary.json" 2>/dev/null || true)"
+          if [[ "${STATUS}" != "Accepted" ]]; then
+            if [[ -n "${ID}" ]]; then
+              xcrun notarytool log "${ID}" --key "${KEY}" --key-id "${ASC_KEY_ID}" \
+                --issuer "${ASC_ISSUER_ID}" || true
+            fi
+            echo "::error::Notarization status: ${STATUS:-unknown}"
+            rm -f "${KEY}"
+            exit 1
+          fi
+          rm -f "${KEY}"
+          xcrun stapler staple "${APP}"
+          xcrun stapler validate "${APP}"
+          spctl --assess --type execute --verbose=2 "${APP}"
+          echo "::notice title=Signing::Developer ID signed, notarized and stapled"
+
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release/LaunchNext.app"
+          test -d "${APP}"
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+          codesign -dv --verbose=2 "${APP}" 2>&1 | sed -n '1,20p'
+          lipo -archs "${APP}/Contents/MacOS/LaunchNext"
+          lipo -archs "${APP}/Contents/Resources/Updater/SwiftUpdater"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP}/Contents/Info.plist")"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          mkdir -p dist
+          ZIP="LaunchNext-${VERSION}-${SHORT_SHA}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "dist/${ZIP}"
+          (cd dist && shasum -a 256 "${ZIP}" | tee checksums.txt)
+          if [[ "${HAS_SIGNING_CERT}" != "true" ]]; then
+            echo "::notice title=Signing::Ad-hoc signed (no Developer ID secrets configured)"
+          elif [[ "${HAS_NOTARY_KEY}" != "true" ]]; then
+            echo "::notice title=Signing::Developer ID signed, not notarized (no App Store Connect key)"
+          fi
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaunchNext-${{ matrix.runner }}-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Surface compiler errors as annotations
+        if: failure()
+        run: |
+          for log in build/xcodebuild.log build/xcodebuild-test.log; do
+            [[ -f "${log}" ]] || continue
+            grep -E "error:|\*\* .* FAILED|: failed|XCTAssert" "${log}" \
+              | sed -E "s#${GITHUB_WORKSPACE}/##g" | awk '!seen[$0]++' | head -n 60 \
+              | split -l 6 - "${RUNNER_TEMP}/err-$(basename "${log}")-"
+          done
+          for chunk in "${RUNNER_TEMP}"/err-*; do
+            [[ -f "${chunk}" ]] || continue
+            msg="$(cut -c1-600 "${chunk}" | sed -e 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')"
+            echo "::error title=$(basename "${chunk}")::${msg}"
+          done
+
+      - name: Remove signing keychain
+        if: always() && env.SIGN_KEYCHAIN != ''
+        run: security delete-keychain "${SIGN_KEYCHAIN}" || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            build/xcodebuild.log
+            build/xcodebuild-test.log
+          if-no-files-found: ignore
+          retention-days: 7

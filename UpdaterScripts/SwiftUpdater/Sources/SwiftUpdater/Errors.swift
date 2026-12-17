@@ -5,6 +5,7 @@ enum UpdaterError: Error, CustomStringConvertible {
     case assetNotFound(String)
     case archive(String)
     case install(String)
+    case installScriptFailed(String)
     case cancelled
 
     var description: String {
@@ -16,6 +17,8 @@ enum UpdaterError: Error, CustomStringConvertible {
         case .archive(let message):
             return message
         case .install(let message):
+            return message
+        case .installScriptFailed(let message):
             return message
         case .cancelled:
             return "Operation cancelled"

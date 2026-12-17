@@ -148,8 +148,12 @@ final class CursesSession {
                 selection = (selection - 1 + choices.count) % choices.count
             case KEY_RIGHT, Int32(Character("l").asciiValue ?? 0), Int32(Character("L").asciiValue ?? 0):
                 selection = (selection + 1) % choices.count
-            case 10, 13, KEY_ENTER, 27:
+            case 10, 13, KEY_ENTER:
                 return choices[selection].0
+            case 27:
+                // Esc cancels. With keypad() enabled, arrow keys arrive as KEY_LEFT/KEY_RIGHT,
+                // so a bare 27 here is a standalone Esc press.
+                return false
             default:
                 continue
             }
