@@ -33,7 +33,7 @@ final class FolderGlassOverlay: NSView {
     private final class Entry {
         let source: CALayer
         let icon: CALayer
-        let glass = NSGlassEffectView()
+        let glass = NativeGlass.makeView(style: .clear)
         let preview = CALayer()
         let previewHost: NSView?
         var handoff: PresentationHandoff?
@@ -44,7 +44,6 @@ final class FolderGlassOverlay: NSView {
             self.icon = icon
             previewHost = source.name == "creationGlass" ? NSView() : nil
             previewHost?.wantsLayer = true
-            glass.style = .clear
             let content = NSView()
             content.wantsLayer = true
             // A creation target stays full-sized while only its backplate grows.
@@ -55,7 +54,7 @@ final class FolderGlassOverlay: NSView {
                 content.layer?.addSublayer(preview)
             }
             preview.contentsGravity = .resizeAspect
-            glass.contentView = content
+            NativeGlass.setContentView(content, in: glass)
             source.isHidden = true
             icon.isHidden = true
         }
@@ -80,11 +79,11 @@ final class FolderGlassOverlay: NSView {
 
     private let canvas = NSView()
     private let pageCanvas = NSView()
-    private let pageEffects = NSGlassEffectContainerView()
-    private let dragEffects = NSGlassEffectContainerView()
+    private let pageEffects: NSView
+    private let dragEffects: NSView
     // Hover-created backplates must not join the ordinary folders' effect group.
     // Allocate only while needed; the active and retiring highlights share it.
-    private var creationEffects: NSGlassEffectContainerView?
+    private var creationEffects: NSView?
     private var entries: [ObjectIdentifier: Entry] = [:]
     // At most the active target and one outgoing creation preview.
     private var creationEntries: [Entry] = []
@@ -99,19 +98,17 @@ final class FolderGlassOverlay: NSView {
     var activeGlassCount: Int { entries.values.filter { !$0.glass.isHidden }.count }
 
     override init(frame: NSRect) {
+        pageEffects = NativeGlass.makeContainer(content: pageCanvas)
+        dragEffects = NativeGlass.makeContainer(content: canvas)
         super.init(frame: frame)
         wantsLayer = true
         // Translate the complete material subtree, including AppKit's generated
         // glass and the preview. AppKit owns the view layer's transform and may
         // reset it during initial layout; its sublayerTransform remains ours.
         pageEffects.wantsLayer = true
-        pageEffects.spacing = 0
-        pageEffects.contentView = pageCanvas
         addSubview(pageEffects)
         dragEffects.wantsLayer = true
         dragEffects.isHidden = true
-        dragEffects.spacing = 0
-        dragEffects.contentView = canvas
         addSubview(dragEffects)
     }
 
@@ -281,7 +278,9 @@ final class FolderGlassOverlay: NSView {
             if entry.glass.superview !== parent { parent.addSubview(entry.glass) }
             if entry.glass.frame != glassRect { entry.glass.frame = glassRect }
             let radius = glassRect.width * 0.25
-            if entry.glass.cornerRadius != radius { entry.glass.cornerRadius = radius }
+            if NativeGlass.cornerRadius(of: entry.glass) != radius {
+                NativeGlass.setCornerRadius(radius, on: entry.glass)
+            }
             if entry.glass.layer?.zPosition != container.zPosition {
                 entry.glass.layer?.zPosition = container.zPosition
             }
@@ -324,19 +323,17 @@ final class FolderGlassOverlay: NSView {
     }
 
     private func creationCanvas(frame: CGRect, translation: CATransform3D) -> NSView {
-        if let effects = creationEffects { return effects.contentView! }
-        let effects = NSGlassEffectContainerView()
-        effects.wantsLayer = true
-        effects.spacing = 0
+        if let effects = creationEffects { return NativeGlass.containerContent(of: effects)! }
         let content = NSView()
-        effects.contentView = content
+        let effects = NativeGlass.makeContainer(content: content)
+        effects.wantsLayer = true
         addSubview(effects, positioned: .below, relativeTo: dragEffects)
         creationEffects = effects
         updateCreationEffects(effects, frame: frame, translation: translation)
         return content
     }
 
-    private func updateCreationEffects(_ effects: NSGlassEffectContainerView,
+    private func updateCreationEffects(_ effects: NSView,
                                        frame: CGRect, translation: CATransform3D) {
         if effects.frame != frame {
             effects.layer?.sublayerTransform = CATransform3DIdentity
@@ -351,7 +348,7 @@ final class FolderGlassOverlay: NSView {
         creationEntries.removeAll { $0.previewHost?.superview == nil }
         // Root-attached merge previews use dragEffects, not this page group.
         // They must not keep an empty page effect surface alive during landing.
-        if creationEffects?.contentView?.subviews.isEmpty == true {
+        if let effects = creationEffects, NativeGlass.containerContent(of: effects)?.subviews.isEmpty == true {
             creationEffects?.removeFromSuperview()
             creationEffects = nil
         }

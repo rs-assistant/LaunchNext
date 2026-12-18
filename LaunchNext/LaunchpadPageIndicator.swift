@@ -69,7 +69,7 @@ struct LaunchpadPageIndicator: View {
         } else {
             Capsule()
                 .fill(.clear)
-                .glassEffect(.regular, in: Capsule())
+                .liquidGlass(in: Capsule())
         }
     }
 }

@@ -26,6 +26,16 @@ extension View {
         }
     }
 
+    /// Clear-variant glass on macOS 26; ultra-thin material on older systems.
+    @ViewBuilder
+    func liquidGlassClear<S: Shape>(in shape: S) -> some View {
+        if #available(macOS 26.0, iOS 18.0, *) {
+            self.glassEffect(.clear, in: shape)
+        } else {
+            self.background(.ultraThinMaterial, in: shape)
+        }
+    }
+
     @ViewBuilder
     func liquidGlass(isEnabled: Bool = true) -> some View {
         if #available(macOS 26.0, iOS 18.0, *) {
