@@ -49,7 +49,7 @@ struct CAGridViewRepresentable: NSViewRepresentable {
         view.folderDropZoneScale = CGFloat(appStore.folderDropZoneScale)
         let preferredScale = nsViewScale(for: view)
         view.folderPreviewScale = appStore.enableHighResFolderPreviews ? preferredScale : 1
-        view.usesLiquidGlassFolders = appStore.folderLiquidGlassEnabled
+        view.usesLiquidGlassFolders = appStore.folderLiquidGlassEnabled && NativeGlass.isAvailable
         view.enableIconPreload = false
         view.scrollSensitivity = appStore.scrollSensitivity
         view.reverseWheelPagingDirection = appStore.reverseWheelPagingDirection
@@ -219,7 +219,7 @@ struct CAGridViewRepresentable: NSViewRepresentable {
             let preferredScale = nsViewScale(for: nsView)
             nsView.folderPreviewScale = appStore.enableHighResFolderPreviews ? preferredScale : 1
         }
-        nsView.usesLiquidGlassFolders = appStore.folderLiquidGlassEnabled
+        nsView.usesLiquidGlassFolders = appStore.folderLiquidGlassEnabled && NativeGlass.isAvailable
         nsView.enableIconPreload = false
         nsView.scrollSensitivity = appStore.scrollSensitivity
         nsView.reverseWheelPagingDirection = appStore.reverseWheelPagingDirection

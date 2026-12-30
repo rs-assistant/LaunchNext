@@ -201,7 +201,7 @@ struct CAFolderPresentation: NSViewRepresentable {
 final class CAFolderPresentationHost: NSView {
     weak var controller: CAFolderPresentationController?
     private var hosting: NSHostingView<FolderView>?
-    private var glass: NSGlassEffectView?
+    private var glass: NSView?
     private var glassContainer: NSView?
     private var glassClipContainer: NSView?
     private var animationStage: NSView?
@@ -369,9 +369,8 @@ final class CAFolderPresentationHost: NSView {
             container.clipsToBounds = false
             glassContainer = container
             clip.addSubview(container)
-            let glass = NSGlassEffectView(frame: container.bounds)
-            glass.style = .regular
-            glass.cornerRadius = 30
+            let glass = NativeGlass.makeView(style: .regular, frame: container.bounds)
+            NativeGlass.setCornerRadius(30, on: glass)
             self.glass = glass
             container.addSubview(glass)
             let hosting = NSHostingView(rootView: root)

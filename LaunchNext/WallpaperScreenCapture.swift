@@ -282,7 +282,9 @@ struct WallpaperSettingsButton: NSViewRepresentable {
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.openSettings(_:)))
         button.bezelStyle = .rounded
-        button.borderShape = .capsule
+        if #available(macOS 26.0, *) {
+            button.borderShape = .capsule
+        }
         button.alignment = .center
         return button
     }
