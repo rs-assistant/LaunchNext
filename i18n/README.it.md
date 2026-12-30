@@ -73,7 +73,7 @@ LaunchNext può leggere direttamente il database Launchpad del sistema:
 
 ### Requisiti
 
-- macOS 26 (Tahoe) o successivo
+- macOS 15 (Sequoia) o successivo (gli effetti Liquid Glass richiedono macOS 26)
 - Processore Apple Silicon o Intel
 - Xcode 26 (per compilare dal sorgente)
 
@@ -145,6 +145,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### Esperienza di aggiornamento
 
+**Nota**: L'aggiornamento integrato è disattivato in questo fork, perché installerebbe le release del progetto originale sopra l'app compilata da te. Per ottenere nuove versioni, compila dal codice sorgente o usa gli artefatti di GitHub Actions di questo repository.
+
 - **Centro aggiornamenti integrato** - controlla gli aggiornamenti senza uscire dall'app
 - **Note di rilascio Markdown** - visualizzazione più ricca direttamente nelle Impostazioni
 - **API di notifica moderna** - consegna delle notifiche aggiornata per le versioni recenti di macOS
@@ -173,7 +175,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### Problemi comuni
 
 **Q: L'app non si avvia?**  
-A: Verifica di essere su macOS 26 o successivo, rimuovi la quarantena se necessario e assicurati di usare una build affidabile.
+A: Verifica di essere su macOS 15 o successivo, rimuovi la quarantena se necessario e assicurati di usare una build affidabile.
 
 **Q: Quale motore dovrei usare?**  
 A: `Next Engine + Core Animation` è quello consigliato per la migliore esperienza. Usa `Legacy Engine` solo se ti serve davvero il vecchio percorso di compatibilità.

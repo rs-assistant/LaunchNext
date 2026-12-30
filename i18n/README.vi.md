@@ -73,7 +73,7 @@ LaunchNext có thể đọc trực tiếp cơ sở dữ liệu Launchpad của h
 
 ### Yêu cầu
 
-- macOS 26 (Tahoe) trở lên
+- macOS 15 (Sequoia) trở lên (hiệu ứng Liquid Glass yêu cầu macOS 26)
 - Bộ xử lý Apple Silicon hoặc Intel
 - Xcode 26 (để build từ mã nguồn)
 
@@ -145,6 +145,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### Trải nghiệm cập nhật
 
+**Lưu ý**: Trình cập nhật trong ứng dụng đã bị tắt trong fork này, vì nó sẽ cài bản phát hành của dự án gốc đè lên ứng dụng bạn tự build. Để có phiên bản mới, hãy build từ mã nguồn hoặc tải artifact GitHub Actions của kho này.
+
 - **Trung tâm cập nhật trong ứng dụng** - kiểm tra cập nhật mà không rời ứng dụng
 - **Release notes Markdown** - hiển thị phong phú hơn ngay trong Cài đặt
 - **API thông báo hiện đại** - đường dẫn thông báo được cập nhật cho các phiên bản macOS mới hơn
@@ -173,7 +175,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### Vấn đề thường gặp
 
 **Q: Ứng dụng không khởi động?**  
-A: Hãy xác nhận bạn đang dùng macOS 26 trở lên, gỡ quarantine nếu cần, và đảm bảo bạn đang chạy một bản build đáng tin cậy.
+A: Hãy xác nhận bạn đang dùng macOS 15 trở lên, gỡ quarantine nếu cần, và đảm bảo bạn đang chạy một bản build đáng tin cậy.
 
 **Q: Tôi nên dùng engine nào?**  
 A: `Next Engine + Core Animation` được khuyến nghị cho trải nghiệm tốt nhất. Chỉ dùng `Legacy Engine` nếu bạn thực sự cần đường dẫn tương thích cũ.

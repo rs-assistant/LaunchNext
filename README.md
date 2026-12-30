@@ -30,7 +30,7 @@ MacOS Tahoe removed launchpad,and it's so hard to use, it's doesn't use your Bio
 brew install --cask RoversX/homebrew-tap/launchnext
 ```
 
-LaunchNext includes its own updater. The Homebrew cask is mainly for installation and manual upgrades.
+The Homebrew cask installs the upstream build, not this fork. LaunchNext's own updater is disabled in this fork.
 
 ⚠️ **If macOS blocks the app, run this in Terminal:**
 ```bash
@@ -83,7 +83,7 @@ Reads directly from the system Launchpad database:
 ## Installation
 
 ### Requirements
-- macOS 26 (Tahoe) or later
+- macOS 15 (Sequoia) or later (Liquid Glass effects require macOS 26)
 - Apple Silicon or Intel processor
 - Xcode 26 (for building from source)
 
@@ -177,6 +177,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 - **Context menu actions**: Show apps in Finder, copy app paths, rename folders, and use a configured uninstall tool
 
 ### Update and Backup Tools
+**Note**: The in-app updater is disabled in this fork, because it would install upstream releases over the self-built app. Get new versions by building from source or from this repository's GitHub Actions artifacts.
+
 - **Update tab**: Check for updates and read Markdown release notes inside Settings
 - **Backup tools**: Create and restore backups more safely
 - **Notification update**: Modern notification API support
@@ -191,7 +193,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### Common Issues
 
 **Q: App won't start?**
-A: Ensure macOS 26.0+ and check system permissions.
+A: Ensure macOS 15.0+ and check system permissions.
 
 **Q: Which engine should I use?**
 A: `Next Engine + Core Animation` is recommended for the best experience. `Legacy Engine` is still available if you need the older compatibility path.
