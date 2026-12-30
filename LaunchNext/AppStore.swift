@@ -584,6 +584,9 @@ final class AppStore: ObservableObject {
     static let windowAnimationDurationRange: ClosedRange<Double> = 0.1...0.5
     private static let defaultWindowAnimationDuration: Double = 0.25
     private static let lastUpdateCheckKey = "lastUpdateCheckTimestamp"
+    /// Off in this fork: the updater installs upstream releases, which would
+    /// replace a self-built app and drop the fork's changes.
+    nonisolated static let updatesEnabled = false
     private static let automaticUpdateInterval: TimeInterval = 60 * 60 * 24
     private static let automaticUpdateRetryCount = 3
     // The repeating timer fires one interval after scheduling, while the
@@ -2560,6 +2563,8 @@ final class AppStore: ObservableObject {
     private static let applicationReconciliationFallbackInterval: TimeInterval = 15 * 60
     private static let applicationReconciliationEventDebounce: TimeInterval = 1.0
     private static let applicationReconciliationRetryDelays: [TimeInterval] = [1, 3]
+    /// Long enough for an app to finish replacing itself during an update.
+    private static let emptiedFolderConfirmationInterval: TimeInterval = 60
 
     private var fsEventStream: FSEventStreamRef?
     private var applicationReconciliationReasons: Set<ApplicationReconciliationReason> = []
@@ -2575,6 +2580,8 @@ final class AppStore: ObservableObject {
     private var layoutReplacementRevision: UInt = 0
     private var applicationReconciliationRetryCount = 0
     private var resetLayoutAfterApplicationScan = false
+    private var emptiedFolderGate = EmptiedFolderGate(confirmationInterval: AppStore.emptiedFolderConfirmationInterval)
+    private var emptiedFolderConfirmationWorkItem: DispatchWorkItem?
 
     // 状态标记
     private var hasPerformedInitialScan: Bool = false
@@ -3990,6 +3997,29 @@ final class AppStore: ObservableObject {
         requestApplicationReconciliation(reason: .manual)
     }
     
+    /// Member paths to keep because this scan is the first to find their whole
+    /// folder gone. Schedules the scan that confirms or clears the removal.
+    private func pathsHeldForEmptiedFolders(reasons: Set<ApplicationReconciliationReason>,
+                                            isGone: (AppInfo) -> Bool) -> Set<String> {
+        emptiedFolderConfirmationWorkItem?.cancel()
+        emptiedFolderConfirmationWorkItem = nil
+
+        // The user just uninstalled something or asked for a refresh: apply it now.
+        let appliesImmediately = !reasons.isDisjoint(with: [.manual, .externalUninstallerReturn])
+        let emptied = appliesImmediately ? [] : folders.filter { !$0.apps.isEmpty && $0.apps.allSatisfy(isGone) }
+        let decision = emptiedFolderGate.evaluate(emptied: Set(emptied.map(\.id)), now: Date())
+        if let delay = decision.nextCheck {
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.emptiedFolderConfirmationWorkItem = nil
+                self.requestApplicationReconciliation(reason: .retry)
+            }
+            emptiedFolderConfirmationWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.5, execute: workItem)
+        }
+        return Set(emptied.filter { decision.held.contains($0.id) }.flatMap { $0.apps.map { $0.url.path } })
+    }
+
     /// 处理扫描到的应用，智能匹配现有排序
     @discardableResult
     private func processScannedApplications(
@@ -4027,12 +4057,16 @@ final class AppStore: ObservableObject {
             }
             return app
         }
-        var updatedApps = self.apps.compactMap(refreshedApp)
+        let heldPaths = pathsHeldForEmptiedFolders(reasons: reasons) { refreshedApp($0) == nil }
+        func refreshedOrHeldApp(_ app: AppInfo) -> AppInfo? {
+            refreshedApp(app) ?? (heldPaths.contains(app.url.path) ? app : nil)
+        }
+        var updatedApps = self.apps.compactMap(refreshedOrHeldApp)
 
         // 同步更新文件夹中的应用对象，确保名称/图标及时刷新
         let reconciledFolders = folders.map { folder -> FolderInfo in
             var updatedFolder = folder
-            updatedFolder.apps = folder.apps.compactMap(refreshedApp)
+            updatedFolder.apps = folder.apps.compactMap(refreshedOrHeldApp)
             return folderWithValidQuickLaunchPins(updatedFolder)
         }
         
@@ -4066,7 +4100,8 @@ final class AppStore: ObservableObject {
         pruneHiddenAppsFromAppList()
         let sanitizedReconciledFolders = sanitizedFolders(reconciledFolders)
         // A folder whose members were all removed by this reconcile (uninstalled
-        // or hidden) is dropped; offline members are kept by refreshedApp, so
+        // or hidden) is dropped; offline members are kept by refreshedApp, and
+        // members that just vanished are held until a later scan confirms it, so
         // such folders never empty out here. The merge below leaves an empty
         // slot in place of a dropped folder, preserving page layout.
         var emptiedFolderIDs = Set<String>()
@@ -5074,6 +5109,10 @@ final class AppStore: ObservableObject {
                 }
             }
         }
+
+        // cascadeInsert only reuses free slots at the end of a page. Move gaps
+        // there first, or a page with room would still push its last icon on.
+        newItems = compactedItemsWithinPages(newItems)
 
         if let folderItemIndex = newItems.firstIndex(where: {
             if case .folder(let f) = $0 { return f.id == folderID }
@@ -7430,7 +7469,7 @@ final class AppStore: ObservableObject {
         autoCheckWorkItem?.cancel()
         autoCheckWorkItem = nil
 
-        guard autoCheckForUpdates else { return }
+        guard Self.updatesEnabled, autoCheckForUpdates else { return }
 
         let work = DispatchWorkItem { [weak self] in
             self?.performAutomaticUpdateCheckIfNeeded()
@@ -7463,6 +7502,7 @@ final class AppStore: ObservableObject {
     }
 
     private func checkForUpdates(automaticRetriesRemaining: Int?) {
+        guard Self.updatesEnabled else { return }
         if automaticRetriesRemaining != nil {
             guard autoCheckForUpdates else { return }
         }
@@ -7695,6 +7735,7 @@ final class AppStore: ObservableObject {
 
     @MainActor
     func launchUpdater(for release: UpdateRelease) {
+        guard Self.updatesEnabled else { return }
         let alert = NSAlert()
         alert.messageText = localized(.updaterConfirmTitle)
         alert.informativeText = localized(.updaterConfirmMessage)

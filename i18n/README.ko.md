@@ -74,7 +74,7 @@ LaunchNext는 시스템 Launchpad 데이터베이스를 직접 읽을 수 있어
 
 ### 요구사항
 
-- macOS 26 (Tahoe) 이상
+- macOS 15 (Sequoia) 이상 (Liquid Glass 효과는 macOS 26 필요)
 - Apple Silicon 또는 Intel 프로세서
 - Xcode 26 (소스에서 빌드할 경우)
 
@@ -146,6 +146,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### 업데이트 경험
 
+**참고**: 이 포크에서는 앱 내 업데이트 기능이 비활성화되어 있습니다. 직접 빌드한 앱을 원본 프로젝트의 릴리즈로 덮어쓰기 때문입니다. 새 버전은 소스에서 빌드하거나 이 저장소의 GitHub Actions 아티팩트에서 받으세요.
+
 - **앱 내 업데이트 센터** - 앱을 떠나지 않고 업데이트 확인
 - **Markdown 릴리즈 노트** - 설정 안에서 더 풍부한 릴리즈 노트 표시
 - **최신 알림 API** - 새로운 macOS 알림 경로 지원
@@ -174,7 +176,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### 일반적인 문제
 
 **Q: 앱이 실행되지 않아요**  
-A: macOS 26 이상인지 확인하고, 필요하면 quarantine을 제거한 뒤, 신뢰할 수 있는 빌드를 사용하세요.
+A: macOS 15 이상인지 확인하고, 필요하면 quarantine을 제거한 뒤, 신뢰할 수 있는 빌드를 사용하세요.
 
 **Q: 어떤 엔진을 써야 하나요?**  
 A: `Next Engine + Core Animation` 을 권장해요. 오래된 호환성 경로가 꼭 필요할 때만 `Legacy Engine` 을 사용하세요.

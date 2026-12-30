@@ -73,7 +73,7 @@ LaunchNext 可以直接读取系统 Launchpad 数据库：
 
 ### 系统要求
 
-- macOS 26（Tahoe）或更高版本
+- macOS 15（Sequoia）或更高版本（Liquid Glass 效果需要 macOS 26）
 - Apple Silicon 或 Intel 处理器
 - Xcode 26（从源码构建时需要）
 
@@ -145,6 +145,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### 更新体验
 
+**注意**：此 fork 已停用应用内更新功能，因为它会用上游版本覆盖自行构建的应用。如需新版本，请从源码构建，或从本仓库的 GitHub Actions 下载构建产物。
+
 - **应用内更新中心** - 不离开应用即可检查更新
 - **Markdown 发布说明** - 在设置中直接显示更丰富的发布说明
 - **现代通知 API** - 适配更新后的 macOS 通知机制
@@ -173,7 +175,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### 常见问题
 
 **问：应用无法启动？**  
-答：请确认系统版本为 macOS 26 或更高，必要时移除 quarantine，并确保你运行的是可信构建。
+答：请确认系统版本为 macOS 15 或更高，必要时移除 quarantine，并确保你运行的是可信构建。
 
 **问：应该使用哪个引擎？**  
 答：推荐使用 `Next Engine + Core Animation`。如果你确实需要旧兼容路径，再使用 `Legacy Engine`。

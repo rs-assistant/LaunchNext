@@ -73,7 +73,7 @@ LaunchNext सिस्टम Launchpad डेटाबेस को सीध�
 
 ### आवश्यकताएँ
 
-- macOS 26 (Tahoe) या बाद का संस्करण
+- macOS 15 (Sequoia) या बाद का संस्करण (Liquid Glass इफ़ेक्ट के लिए macOS 26 ज़रूरी है)
 - Apple Silicon या Intel प्रोसेसर
 - Xcode 26 (सोर्स से बिल्ड करने के लिए)
 
@@ -145,6 +145,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### अपडेट अनुभव
 
+**नोट**: इस fork में इन-ऐप अपडेटर बंद है, क्योंकि वह आपके खुद build किए गए ऐप पर मूल प्रोजेक्ट की रिलीज़ इंस्टॉल कर देता। नए संस्करण सोर्स से build करके या इस रिपॉज़िटरी के GitHub Actions artifacts से प्राप्त करें।
+
 - **इन-ऐप अपडेट सेंटर** - ऐप छोड़े बिना अपडेट जाँचें
 - **Markdown रिलीज़ नोट्स** - सेटिंग्स में अधिक समृद्ध रिलीज़ नोट्स दृश्य
 - **आधुनिक नोटिफिकेशन API** - नए macOS संस्करणों के लिए अपडेटेड नोटिफिकेशन डिलीवरी
@@ -173,7 +175,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### सामान्य समस्याएँ
 
 **Q: ऐप शुरू नहीं हो रहा?**  
-A: सुनिश्चित करें कि आप macOS 26 या बाद का संस्करण चला रहे हैं, ज़रूरत हो तो quarantine हटाएँ, और केवल विश्वसनीय build चलाएँ।
+A: सुनिश्चित करें कि आप macOS 15 या बाद का संस्करण चला रहे हैं, ज़रूरत हो तो quarantine हटाएँ, और केवल विश्वसनीय build चलाएँ।
 
 **Q: कौन सा इंजन उपयोग करना चाहिए?**  
 A: `Next Engine + Core Animation` सर्वोत्तम अनुभव के लिए अनुशंसित है। `Legacy Engine` केवल तभी उपयोग करें जब आपको पुराने compatibility path की आवश्यकता हो।

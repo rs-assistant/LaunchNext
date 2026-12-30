@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A1E2B5C02F4A8A1B00F12345 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1E2B5CB2F4A8A1B00F12345 /* Localizable.strings */; };
+		B10000822F70000100ABCDEF /* EmptiedFolderGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000812F70000100ABCDEF /* EmptiedFolderGate.swift */; };
 		B10000222F70000100ABCDEF /* GridReorderPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000212F70000100ABCDEF /* GridReorderPlan.swift */; };
 		B10000242F70000100ABCDEF /* CompactWindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000232F70000100ABCDEF /* CompactWindowLayout.swift */; };
 		B10000322F70000100ABCDEF /* FolderIconBitmapCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000312F70000100ABCDEF /* FolderIconBitmapCache.swift */; };
@@ -71,6 +72,7 @@
 		A1E2B5CD2F4A8A1B00F12345 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		A1E2B5CE2F4A8A1B00F12345 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/Localizable.strings; sourceTree = "<group>"; };
 		B10000012F70000100ABCDEF /* LaunchNextTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LaunchNextTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000812F70000100ABCDEF /* EmptiedFolderGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EmptiedFolderGate.swift; path = LaunchNext/EmptiedFolderGate.swift; sourceTree = SOURCE_ROOT; };
 		B10000212F70000100ABCDEF /* GridReorderPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GridReorderPlan.swift; path = LaunchNext/GridReorderPlan.swift; sourceTree = SOURCE_ROOT; };
 		B10000232F70000100ABCDEF /* CompactWindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CompactWindowLayout.swift; path = LaunchNext/CompactWindowLayout.swift; sourceTree = SOURCE_ROOT; };
 		B10000312F70000100ABCDEF /* FolderIconBitmapCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FolderIconBitmapCache.swift; path = LaunchNext/FolderIconBitmapCache.swift; sourceTree = SOURCE_ROOT; };
@@ -178,6 +180,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000212F70000100ABCDEF /* GridReorderPlan.swift */,
+				B10000812F70000100ABCDEF /* EmptiedFolderGate.swift */,
 				B10000312F70000100ABCDEF /* FolderIconBitmapCache.swift */,
 				B10000412F70000100ABCDEF /* FolderPresentationMotion.swift */,
 				B10000512F70000100ABCDEF /* BackgroundLabelContrast.swift */,
@@ -406,6 +409,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B10000222F70000100ABCDEF /* GridReorderPlan.swift in Sources */,
+				B10000822F70000100ABCDEF /* EmptiedFolderGate.swift in Sources */,
 				B10000322F70000100ABCDEF /* FolderIconBitmapCache.swift in Sources */,
 				B10000422F70000100ABCDEF /* FolderPresentationMotion.swift in Sources */,
 				B10000522F70000100ABCDEF /* BackgroundLabelContrast.swift in Sources */,

@@ -156,7 +156,7 @@ struct SettingsView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
 
-                    ForEach(SettingsSection.allCases) { section in
+                    ForEach(SettingsSection.visibleCases) { section in
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(section.iconGradient)
@@ -582,6 +582,10 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     case gameController
     case updates
     case about
+
+    static var visibleCases: [SettingsSection] {
+        AppStore.updatesEnabled ? allCases : allCases.filter { $0 != .updates }
+    }
 
     var id: String { rawValue }
 
@@ -1349,11 +1353,13 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
             .disabled(!wallpaperPresetDismissed)
             .opacity(wallpaperPresetDismissed ? 1 : 0.55)
 
-            updateControlButton(
-                title: "Test update notification",
-                systemImage: "bell.badge"
-            ) {
-                appStore.sendTestUpdateNotification()
+            if AppStore.updatesEnabled {
+                updateControlButton(
+                    title: "Test update notification",
+                    systemImage: "bell.badge"
+                ) {
+                    appStore.sendTestUpdateNotification()
+                }
             }
 
             updateControlButton(

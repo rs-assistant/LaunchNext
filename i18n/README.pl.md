@@ -30,7 +30,7 @@ macOS Tahoe usunął Launchpada, a nowy zamiennik jest bardzo niewygodny i nie w
 brew install --cask RoversX/homebrew-tap/launchnext
 ```
 
-LaunchNext ma własny aktualizator. Cask Homebrew służy głównie do instalacji i ręcznych aktualizacji.
+Pakiet cask Homebrew instaluje wersję z oryginalnego projektu, a nie tego forka. Wbudowany aktualizator LaunchNext jest w tym forku wyłączony.
 
 ⚠️ **Jeśli macOS zablokuje aplikację, uruchom to polecenie w Terminalu:**
 ```bash
@@ -83,7 +83,7 @@ Odczytuje dane bezpośrednio z systemowej bazy Launchpada:
 ## Instalacja
 
 ### Wymagania
-- macOS 26 (Tahoe) lub nowszy
+- macOS 15 (Sequoia) lub nowszy (efekty Liquid Glass wymagają macOS 26)
 - Procesor Apple Silicon lub Intel
 - Xcode 26 (do budowania ze źródeł)
 
@@ -177,6 +177,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 - **Akcje menu kontekstowego**: pokazywanie aplikacji w Finderze, kopiowanie ścieżek aplikacji, zmiana nazw folderów i używanie skonfigurowanego deinstalatora
 
 ### Narzędzia aktualizacji i kopii zapasowych
+**Uwaga**: Aktualizator w aplikacji jest w tym forku wyłączony, ponieważ zastąpiłby samodzielnie zbudowaną aplikację wydaniem z oryginalnego projektu. Nowe wersje uzyskasz, budując ze źródeł lub pobierając artefakty GitHub Actions z tego repozytorium.
+
 - **Karta aktualizacji**: sprawdzaj aktualizacje i czytaj informacje o wydaniu w Markdown w Ustawieniach
 - **Narzędzia kopii zapasowych**: bezpieczniejsze tworzenie i przywracanie kopii zapasowych
 - **Aktualizacje powiadomień**: obsługa nowoczesnego API powiadomień
@@ -191,7 +193,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### Typowe problemy
 
 **P: Aplikacja się nie uruchamia?**
-O: Upewnij się, że masz macOS 26.0+ i sprawdź uprawnienia systemowe.
+O: Upewnij się, że masz macOS 15.0+ i sprawdź uprawnienia systemowe.
 
 **P: Którego silnika powinienem używać?**
 O: Dla najlepszych wrażeń zalecany jest `Next Engine + Core Animation`. `Legacy Engine` jest nadal dostępny, jeśli potrzebujesz starszej ścieżki zgodności.

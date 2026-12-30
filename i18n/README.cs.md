@@ -73,7 +73,7 @@ LaunchNext může číst přímo ze systémové databáze Launchpadu:
 
 ### Požadavky
 
-- macOS 26 (Tahoe) nebo novější
+- macOS 15 (Sequoia) nebo novější (efekty Liquid Glass vyžadují macOS 26)
 - Procesor Apple Silicon nebo Intel
 - Xcode 26 (pro sestavení ze zdrojového kódu)
 
@@ -145,6 +145,8 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 
 ### Aktualizace
 
+**Poznámka**: Aktualizace v aplikaci jsou v tomto forku vypnuté, protože by vlastní sestavení přepsaly vydáním z původního projektu. Nové verze získáte sestavením ze zdrojového kódu nebo z artefaktů GitHub Actions tohoto repozitáře.
+
 - **Centrum aktualizací v aplikaci** - kontrolujte aktualizace bez opuštění aplikace
 - **Markdown poznámky k vydání** - bohatší zobrazení přímo v Nastavení
 - **Moderní API oznámení** - aktualizované doručování oznámení pro novější verze macOS
@@ -173,7 +175,7 @@ xcodebuild -project LaunchNext.xcodeproj -scheme LaunchNext -configuration Relea
 ### Běžné problémy
 
 **Q: Aplikace se nespustí?**  
-A: Ujistěte se, že používáte macOS 26 nebo novější, případně odstraňte quarantine a používejte pouze důvěryhodný build.
+A: Ujistěte se, že používáte macOS 15 nebo novější, případně odstraňte quarantine a používejte pouze důvěryhodný build.
 
 **Q: Který engine mám použít?**  
 A: `Next Engine + Core Animation` je doporučený pro nejlepší zážitek. `Legacy Engine` používejte jen tehdy, pokud opravdu potřebujete starou cestu kompatibility.
