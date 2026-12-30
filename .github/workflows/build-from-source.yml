@@ -67,6 +67,59 @@ jobs:
           echo "::notice title=Toolchain::$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(uname -m) / $(swift --version 2>&1 | head -n 1)"
           swift --version
 
+      # Checked before the build, so a wrong secret fails within a minute.
+      - name: Import Developer ID certificate
+        if: env.HAS_SIGNING_CERT == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="${RUNNER_TEMP}/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          printf '%s' "${CERT_P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
+          if ! security import "${RUNNER_TEMP}/cert.p12" -k "${KEYCHAIN}" -P "${CERT_PASSWORD}" \
+            -T /usr/bin/codesign -f pkcs12; then
+            rm -f "${RUNNER_TEMP}/cert.p12"
+            echo "::error::Could not import MACOS_CERT_P12_BASE64 with MACOS_CERT_PASSWORD"
+            exit 1
+          fi
+          rm -f "${RUNNER_TEMP}/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}" >/dev/null
+          security list-keychains -d user -s "${KEYCHAIN}" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN}" \
+            | awk '/"Developer ID Application:/ { print $2; exit }')"
+          if [[ -z "${IDENTITY}" ]]; then
+            echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
+            security find-identity -v -p codesigning "${KEYCHAIN}"
+            exit 1
+          fi
+          echo "SIGN_KEYCHAIN=${KEYCHAIN}" >> "${GITHUB_ENV}"
+          echo "SIGN_IDENTITY=${IDENTITY}" >> "${GITHUB_ENV}"
+
+      # Listing past submissions needs the same credentials as submitting one.
+      # Runs even if the certificate failed, so one run reports both problems.
+      - name: Check notarization key
+        if: ${{ !cancelled() && env.HAS_SIGNING_CERT == 'true' && env.HAS_NOTARY_KEY == 'true' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEY="${RUNNER_TEMP}/AuthKey-check.p8"
+          trap 'rm -f "${KEY}"' EXIT
+          printf '%s' "${ASC_KEY_P8_BASE64}" | base64 --decode > "${KEY}"
+          if ! xcrun notarytool history --key "${KEY}" --key-id "${ASC_KEY_ID}" \
+            --issuer "${ASC_ISSUER_ID}" > /dev/null; then
+            echo "::error::The App Store Connect key was rejected (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64)"
+            exit 1
+          fi
+
       - name: Build SwiftUpdater (universal)
         run: |
           set -o pipefail
@@ -111,35 +164,6 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER= \
             "SWIFT_ACTIVE_COMPILATION_CONDITIONS=${SDK_CONDITIONS}" \
             2>&1 | tee build/xcodebuild-test.log | tail -n 200
-
-      - name: Import Developer ID certificate
-        if: env.HAS_SIGNING_CERT == 'true'
-        env:
-          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN="${RUNNER_TEMP}/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(uuidgen)"
-          printf '%s' "${CERT_P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
-          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
-          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
-          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
-          security import "${RUNNER_TEMP}/cert.p12" -k "${KEYCHAIN}" -P "${CERT_PASSWORD}" \
-            -T /usr/bin/codesign -f pkcs12
-          rm -f "${RUNNER_TEMP}/cert.p12"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
-            -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}" >/dev/null
-          security list-keychains -d user -s "${KEYCHAIN}" $(security list-keychains -d user | tr -d '"')
-          IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN}" \
-            | awk '/"Developer ID Application:/ { print $2; exit }')"
-          if [[ -z "${IDENTITY}" ]]; then
-            echo "::error::No 'Developer ID Application' identity in MACOS_CERT_P12_BASE64"
-            security find-identity -v -p codesigning "${KEYCHAIN}"
-            exit 1
-          fi
-          echo "SIGN_KEYCHAIN=${KEYCHAIN}" >> "${GITHUB_ENV}"
-          echo "SIGN_IDENTITY=${IDENTITY}" >> "${GITHUB_ENV}"
 
       - name: Sign with Developer ID
         if: env.HAS_SIGNING_CERT == 'true'
